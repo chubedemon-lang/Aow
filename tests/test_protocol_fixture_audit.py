@@ -1359,6 +1359,7 @@ class ProtocolFixtureAuditTests(unittest.TestCase):
         options = (
             {"client_to_server_length_offset": 0,
              "client_to_server_test_both_length_offsets": True},
+            {"client_to_server_length_offset": True},
             {"client_to_server_test_both_length_offsets": 1},
             {"client_to_server_test_both_length_offsets": None},
         )
