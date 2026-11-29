@@ -14,6 +14,7 @@ from server.sqlite_authorized_player_bootstrap_service import (
     SqliteAuthorizedPlayerBootstrapService,
 )
 from server.sqlite_inventory_store import InventoryNotFound, SqliteInventoryStore
+from server.sqlite_player_state_store import PlayerNotFound
 from server.sqlite_session_store import SqliteSessionStore
 from server.synthetic_map_position import MapPosition
 from server.synthetic_player_state import PlayerSnapshot
@@ -224,6 +225,24 @@ class SqliteAuthorizedPlayerBootstrapServiceTests(unittest.TestCase):
             ).wallet_balance,
             50,
         )
+
+    def test_missing_player_state_fails_closed_without_repair(self):
+        self.db.execute(
+            "DELETE FROM player_state_snapshots WHERE character_id=?",
+            (str(self.character_id),),
+        )
+        self.db.commit()
+
+        with self.assertRaises(PlayerNotFound):
+            self.service.get_snapshot(self.owner_token, self.character_id)
+
+        self.assertIsNone(
+            self.db.execute(
+                "SELECT 1 FROM player_state_snapshots WHERE character_id=?",
+                (str(self.character_id),),
+            ).fetchone()
+        )
+        self.assertFalse(self.db.in_transaction)
 
     def test_missing_inventory_fails_closed_without_creating_one(self):
         bob = self.characters.create_with_initial_state(
