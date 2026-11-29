@@ -65,6 +65,19 @@ class StrictJsonRequestTests(unittest.TestCase):
         with self.assertRaises(JsonRequestError):
             self.parse(body, max_bytes=len(body))
 
+
+    def test_rejects_unpaired_surrogates_in_values_and_object_keys(self):
+        for body in (
+            b'{"name":"\\ud800"}',
+            b'{"name":"\\udc00"}',
+            b'{"\\ud800":"value"}',
+        ):
+            with self.subTest(body=body), self.assertRaises(JsonRequestError):
+                self.parse(body)
+
+    def test_accepts_valid_surrogate_pair_as_unicode_scalar(self):
+        self.assertEqual(self.parse(b'{"name":"\\ud83d\\ude00"}'), {"name": "😀"})
+
     def test_non_object_roots(self):
         for body in (b'[]', b'null', b'"text"', b'42'):
             with self.subTest(body=body), self.assertRaises(JsonRequestError):
