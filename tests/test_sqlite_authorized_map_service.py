@@ -286,5 +286,49 @@ class SqliteAuthorizedMapServiceTests(unittest.TestCase):
 
 
 
+    def test_boolean_map_ids_and_coordinates_fail_without_receipts(self):
+        self.service.create_position(self.owner_token, 101)
+
+        invalid_enters = (
+            ("bool-map-id", True, 1, 2),
+            ("bool-x", 1, True, 2),
+            ("bool-y", 1, 2, True),
+        )
+        for request_id, map_id, x, y in invalid_enters:
+            with self.subTest(request_id=request_id), self.assertRaises(ValueError):
+                self.service.enter(
+                    self.owner_token, 101, request_id, 0, map_id, x, y
+                )
+
+        self.assertEqual(self.service.get_position(self.owner_token, 101), MapPosition())
+        self.assertEqual(
+            self.db.execute("SELECT count(*) FROM map_position_mutations").fetchone()[0],
+            0,
+        )
+
+        self.service.enter(self.owner_token, 101, "valid-enter", 0, 7, 10, 20)
+        invalid_moves = (
+            ("bool-move-map", True, 11, 21),
+            ("bool-move-x", 7, True, 21),
+            ("bool-move-y", 7, 11, True),
+        )
+        for request_id, map_id, x, y in invalid_moves:
+            with self.subTest(request_id=request_id), self.assertRaises(ValueError):
+                self.service.move(
+                    self.owner_token, 101, request_id, 1, map_id, x, y
+                )
+
+        self.assertEqual(
+            self.service.get_position(self.owner_token, 101),
+            MapPosition(7, Position(10, 20), 1),
+        )
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM map_position_mutations"
+            ).fetchone()[0],
+            1,
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
