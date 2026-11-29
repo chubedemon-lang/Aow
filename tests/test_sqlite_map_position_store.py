@@ -722,6 +722,20 @@ class SqliteMapPositionStoreTests(unittest.TestCase):
         )
 
 
+    def test_integrity_audit_detects_snapshot_position_without_receipt(self):
+        self.store.create("hero")
+        self.db.execute(
+            """UPDATE map_position_snapshots
+               SET map_id=7, x=120, y=-45
+               WHERE character_id='hero'"""
+        )
+        with self.assertRaisesRegex(
+            MapPositionStoreError, "current map snapshot does not match receipts"
+        ):
+            self.store.verify_integrity()
+        self.assertFalse(self.db.in_transaction)
+
+
 
     def test_write_fails_closed_when_foreign_keys_disabled_after_construction(self):
         self.store.create("hero")
