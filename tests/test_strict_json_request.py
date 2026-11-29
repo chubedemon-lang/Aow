@@ -60,6 +60,11 @@ class StrictJsonRequestTests(unittest.TestCase):
         with self.assertRaises(JsonRequestError):
             self.parse(b'{"outer":[{"value":1e999}]}')
 
+    def test_rejects_excessive_nesting_as_parser_error(self):
+        body = (b"[" * 1500) + b"0" + (b"]" * 1500)
+        with self.assertRaises(JsonRequestError):
+            self.parse(body, max_bytes=len(body))
+
     def test_non_object_roots(self):
         for body in (b'[]', b'null', b'"text"', b'42'):
             with self.subTest(body=body), self.assertRaises(JsonRequestError):
