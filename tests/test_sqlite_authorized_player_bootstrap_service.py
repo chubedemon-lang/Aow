@@ -335,5 +335,18 @@ class SqliteAuthorizedPlayerBootstrapServiceTests(unittest.TestCase):
             self.service.get_snapshot(self.owner_token, self.character_id)
 
 
+    def test_invalid_character_id_types_and_bounds_fail_before_transaction(self):
+        invalid_ids = (True, False, 1.0, "1", 0, -1, 2**63)
+        before_changes = self.db.total_changes
+
+        for character_id in invalid_ids:
+            with self.subTest(character_id=character_id):
+                with self.assertRaisesRegex(SessionError, "invalid character"):
+                    self.service.get_snapshot(self.owner_token, character_id)
+                self.assertFalse(self.db.in_transaction)
+
+        self.assertEqual(self.db.total_changes, before_changes)
+
+
 if __name__ == "__main__":
     unittest.main()
