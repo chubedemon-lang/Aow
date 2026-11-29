@@ -48,13 +48,15 @@ class StrictJsonRequestTests(unittest.TestCase):
         with self.assertRaises(JsonRequestError):
             self.parse(body, max_bytes=len(body))
 
-    def test_rejects_extremely_long_content_length_as_parser_error(self):
+    def test_rejects_extremely_long_content_length_before_reading_body(self):
         body = b'{"x":1}'
         headers = Message()
         headers["Content-Type"] = "application/json"
         headers["Content-Length"] = "9" * 5000
+        stream = io.BytesIO(body)
         with self.assertRaises(JsonRequestError):
-            read_json_object(headers, io.BytesIO(body), max_bytes=64)
+            read_json_object(headers, stream, max_bytes=64)
+        self.assertEqual(stream.tell(), 0)
 
     def test_non_finite_float_is_rejected_in_nested_objects(self):
         with self.assertRaises(JsonRequestError):
@@ -64,7 +66,6 @@ class StrictJsonRequestTests(unittest.TestCase):
         body = (b"[" * 1500) + b"0" + (b"]" * 1500)
         with self.assertRaises(JsonRequestError):
             self.parse(body, max_bytes=len(body))
-
 
     def test_rejects_unpaired_surrogates_in_values_and_object_keys(self):
         for body in (
@@ -85,7 +86,7 @@ class StrictJsonRequestTests(unittest.TestCase):
 
     def test_rejects_non_utf8_and_unsupported_charset(self):
         with self.assertRaises(JsonRequestError):
-            self.parse(b'{"name":"\xff"}')
+            self.parse(b'{"name":"\\xff"}')
         with self.assertRaises(JsonRequestError):
             self.parse(b'{"name":"x"}', content_type="application/json; charset=iso-8859-1")
 
