@@ -98,12 +98,24 @@ def read_json_object(headers, stream, *, max_bytes=4096):
     raw_length = lengths[0].strip()
     if not raw_length or not raw_length.isascii() or not raw_length.isdecimal():
         raise JsonRequestError("invalid Content-Length")
+
+    # Compare decimal strings before int(): an attacker-controlled header may
+    # contain thousands of digits. This avoids expensive conversion and keeps
+    # oversized lengths on the same bounded rejection path on every Python
+    # interpreter, regardless of its integer-string conversion limit.
+    significant_length = raw_length.lstrip("0") or "0"
+    maximum_length = str(max_bytes)
+    if (
+        len(significant_length) > len(maximum_length)
+        or (
+            len(significant_length) == len(maximum_length)
+            and significant_length > maximum_length
+        )
+    ):
+        raise JsonRequestError("request body size is outside the allowed range")
     try:
-        length = int(raw_length)
+        length = int(significant_length)
     except ValueError as exc:
-        # Python may reject extremely long decimal strings before we can
-        # compare them with max_bytes. Keep all malformed HTTP lengths inside
-        # the parser's documented error type.
         raise JsonRequestError("invalid Content-Length") from exc
     if not 1 <= length <= max_bytes:
         raise JsonRequestError("request body size is outside the allowed range")
