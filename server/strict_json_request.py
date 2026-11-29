@@ -48,12 +48,28 @@ def _parse_float(value):
     return number
 
 
+def _reject_unpaired_surrogates(payload):
+    """Reject escaped lone UTF-16 surrogates while allowing valid Unicode."""
+    pending = [payload]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, str):
+            if any(0xD800 <= ord(char) <= 0xDFFF for char in value):
+                raise JsonRequestError("unpaired Unicode surrogate is not allowed")
+        elif isinstance(value, dict):
+            pending.extend(value.keys())
+            pending.extend(value.values())
+        elif isinstance(value, list):
+            pending.extend(value)
+
+
 def read_json_object(headers, stream, *, max_bytes=4096):
     """Read exactly one bounded UTF-8 JSON object from an HTTP request.
 
     Reject ambiguous transfer framing, duplicate length/type headers,
     unsupported content encodings, duplicate JSON keys, non-finite numbers,
-    invalid UTF-8, truncated bodies, and non-object JSON roots.
+    invalid UTF-8, unpaired escaped surrogates, truncated bodies, and
+    non-object JSON roots.
     """
     if type(max_bytes) is not int or max_bytes < 1:
         raise ValueError("max_bytes must be a positive integer")
@@ -111,4 +127,5 @@ def read_json_object(headers, stream, *, max_bytes=4096):
 
     if not isinstance(payload, dict):
         raise JsonRequestError("JSON root must be an object")
+    _reject_unpaired_surrogates(payload)
     return payload
