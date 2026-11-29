@@ -102,6 +102,21 @@ class SqliteBackupTests(unittest.TestCase):
             create_backup(self.source, self.destination)
         self.assertEqual(self.destination.read_bytes(), b"keep-existing-file")
 
+    def test_refuses_hardlink_alias_as_destination(self):
+        alias = self.root / "source-hardlink.sqlite3"
+        try:
+            os.link(self.source, alias)
+        except (OSError, NotImplementedError):
+            self.skipTest("hard links are unavailable on this platform")
+
+        original = self.source.read_bytes()
+        with self.assertRaises(BackupError):
+            create_backup(self.source, alias)
+
+        self.assertEqual(self.source.read_bytes(), original)
+        self.assertEqual(alias.read_bytes(), original)
+        self.assertEqual(os.stat(self.source).st_ino, os.stat(alias).st_ino)
+
     def test_refuses_source_equal_to_destination(self):
         with self.assertRaises(BackupError):
             create_backup(self.source, self.source)
