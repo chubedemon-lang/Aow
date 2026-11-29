@@ -114,5 +114,19 @@ class MovementValidationTests(unittest.TestCase):
             self.validator.validate(Position(0, 0), hostile, 1)
 
 
+    def test_positive_epsilon_allows_only_the_configured_boundary_margin(self):
+        validator = MovementValidator(max_speed=5, epsilon=0.25)
+        self.assertEqual(
+            validator.validate(Position(0, 0), Position(5.25, 0), 1),
+            Position(5.25, 0),
+        )
+        with self.assertRaises(MovementError):
+            validator.validate(Position(0, 0), Position(5.250001, 0), 1)
+
+    def test_epsilon_is_applied_to_euclidean_distance_not_each_axis(self):
+        validator = MovementValidator(max_speed=5, epsilon=0.1)
+        with self.assertRaises(MovementError):
+            validator.validate(Position(0, 0), Position(3.7, 3.7), 1)
+
 if __name__ == "__main__":
     unittest.main()
