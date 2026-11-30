@@ -480,6 +480,11 @@ class SqliteInventoryStore:
         if self.db.execute("PRAGMA foreign_key_check").fetchall():
             raise InventoryStoreError("inventory foreign key check failed")
 
+        # Recheck the complete persisted contract inside this read snapshot.
+        # The constructor's validation is not sufficient if external DDL runs
+        # after the store is opened.
+        self._validate_schema()
+
         tables = {
             row[0] for row in self.db.execute(
                 "SELECT name FROM sqlite_master WHERE type='table'"
