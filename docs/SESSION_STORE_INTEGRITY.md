@@ -7,9 +7,11 @@ compatibility.
 ## Audit behavior
 
 `SqliteSessionStore.verify_integrity()` requires an idle SQLite connection
-and opens one consistent read snapshot. It runs SQLite `quick_check`, then
-streams every durable session row through the same strict account and expiry
-validation used by session resolution.
+and opens one consistent read snapshot. It revalidates the required table,
+column, CHECK-constraint and expiry-index contract without creating or repairing
+schema objects, then runs SQLite `quick_check` and streams every durable
+session row through the same strict account and expiry validation used by
+session resolution.
 
 The report contains:
 
@@ -43,4 +45,5 @@ The session-store regression suite covers:
 - rejection of corrupt account and expiry values;
 - rejection of future-dated sessions without repairing the row;
 - stable read-snapshot behavior while another connection issues a session;
-- refusal to take over a caller-owned transaction.
+- refusal to take over a caller-owned transaction;
+- rejection of a missing expiry index without recreating it or changing session rows.
