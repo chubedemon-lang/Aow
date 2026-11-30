@@ -486,9 +486,11 @@ class SqliteSessionStore:
             self.db.execute(
                 "SELECT name FROM sqlite_master LIMIT 1"
             ).fetchone()
-            if self.db.execute(
-                "PRAGMA ignore_check_constraints"
-            ).fetchone() != (0,):
+            try:
+                schema_valid = self._validate_schema(create_missing_index=False)
+            except (ValueError, sqlite3.Error):
+                raise SessionError("invalid session store") from None
+            if not schema_valid:
                 raise SessionError("invalid session store")
             if self.db.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
                 raise SessionError("invalid session store")
