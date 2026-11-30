@@ -257,6 +257,21 @@ class SqliteBackupTests(unittest.TestCase):
         with self.assertRaises(BackupError):
             verify_backup(corrupt)
 
+    def test_verify_rejects_symlink_without_reading_target(self):
+        target = self.root / "valid-target.sqlite3"
+        create_backup(self.source, target)
+        link = self.root / "backup-link.sqlite3"
+        try:
+            link.symlink_to(target)
+        except (OSError, NotImplementedError):
+            self.skipTest("symlinks are unavailable on this platform")
+
+        before = target.read_bytes()
+        with self.assertRaises(BackupError):
+            verify_backup(link)
+        self.assertEqual(target.read_bytes(), before)
+        self.assertTrue(link.is_symlink())
+
     def test_verify_cli_mode_reports_read_only_success(self):
         create_backup(self.source, self.destination)
         before = self.destination.read_bytes()
