@@ -869,6 +869,37 @@ class SqliteInventoryStoreTests(unittest.TestCase):
         self.assertFalse(reader.in_transaction)
         self.assertEqual(self.store.get("hero").revision, 2)
 
+    def test_verify_integrity_rejects_missing_mutation_index_without_repair(self):
+        self.store.create("hero")
+        self.db.execute("DROP INDEX inventory_mutations_character")
+
+        with self.assertRaisesRegex(
+            InventoryStoreError, "incompatible inventory mutation index"
+        ):
+            self.store.verify_integrity()
+
+        self.assertFalse(self.db.in_transaction)
+        self.assertIsNone(self.db.execute(
+            "SELECT name FROM sqlite_master "
+            "WHERE type='index' AND name='inventory_mutations_character'"
+        ).fetchone())
+
+    def test_verify_integrity_rejects_item_schema_drift_without_repair(self):
+        self.store.create("hero")
+        self.db.execute(
+            "ALTER TABLE inventory_items RENAME COLUMN quantity TO amount"
+        )
+
+        with self.assertRaisesRegex(InventoryStoreError, "incompatible inventory schema"):
+            self.store.verify_integrity()
+
+        self.assertFalse(self.db.in_transaction)
+        columns = {
+            row[1] for row in self.db.execute("PRAGMA table_info(inventory_items)")
+        }
+        self.assertIn("amount", columns)
+        self.assertNotIn("quantity", columns)
+
     def test_verify_integrity_is_read_only_and_requires_idle_connection(self):
         self.store.create("hero")
         with open(self.path, "rb") as source:
