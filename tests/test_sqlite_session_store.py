@@ -1192,5 +1192,25 @@ class SqliteSessionStoreTests(unittest.TestCase):
             self.store.resolve(original)
 
 
+    def test_integrity_audit_rejects_missing_expiry_index_without_repair(self):
+        self.store.issue(508)
+        self.db.execute("DROP INDEX durable_sessions_expiry")
+
+        with self.assertRaisesRegex(SessionError, "invalid session store"):
+            self.store.verify_integrity()
+
+        self.assertIsNone(
+            self.db.execute(
+                "SELECT name FROM sqlite_master "
+                "WHERE type='index' AND name='durable_sessions_expiry'"
+            ).fetchone()
+        )
+        self.assertEqual(
+            self.db.execute("SELECT count(*) FROM durable_sessions").fetchone()[0],
+            1,
+        )
+        self.assertFalse(self.db.in_transaction)
+
+
 if __name__ == "__main__":
     unittest.main()
