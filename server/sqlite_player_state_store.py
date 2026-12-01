@@ -192,16 +192,35 @@ class SqlitePlayerStateStore:
                 or actual_columns != expected_columns):
             raise PlayerStoreError("incompatible player-state schema")
 
-    def _validate_schema(self):
-        """Validate persisted table layouts and the named mutation index."""
-        self._validate_table_columns(
-            "player_state_snapshots", _SNAPSHOT_COLUMNS
+    def _validate_schema(self, *, allow_legacy_snapshot=False):
+        """Validate persisted table layouts and the named mutation index.
+
+        Read-only forensic audits may encounter the exact pre-baseline schema,
+        which intentionally has no creation table or mutation index. Permit
+        only that known legacy shape; normal store construction remains strict.
+        """
+        snapshot_columns = {
+            row[1] for row in self.db.execute(
+                "PRAGMA table_info(player_state_snapshots)"
+            )
+        }
+        legacy_snapshot = (
+            allow_legacy_snapshot
+            and "baseline_version" not in snapshot_columns
         )
         self._validate_table_columns(
-            "player_state_creations", _CREATION_COLUMNS
+            "player_state_snapshots",
+            _LEGACY_SNAPSHOT_COLUMNS if legacy_snapshot else _SNAPSHOT_COLUMNS,
         )
         self._validate_table_columns(
             "player_state_mutations", _MUTATION_COLUMNS
+        )
+        if legacy_snapshot:
+            # The historical read-only audit format predates both artifacts.
+            # Do not initialize or migrate either one during an audit.
+            return
+        self._validate_table_columns(
+            "player_state_creations", _CREATION_COLUMNS
         )
 
         index_object = self.db.execute(
@@ -367,7 +386,7 @@ class SqlitePlayerStateStore:
                 "SELECT name FROM sqlite_master LIMIT 1"
             ).fetchone()
             # Detect schema drift after store construction without repairing it.
-            self._validate_schema()
+            self._validate_schema(allow_legacy_snapshot=True)
             return self._verify_integrity_snapshot()
         finally:
             if self.db.in_transaction:
