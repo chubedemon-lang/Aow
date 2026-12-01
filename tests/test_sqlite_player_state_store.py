@@ -646,6 +646,38 @@ class SqlitePlayerStateStoreTests(unittest.TestCase):
         self.assertFalse(self.db.in_transaction)
 
 
+    def test_verify_integrity_rejects_artifacts_in_legacy_schema_without_repair(self):
+        self.store.create("legacy", currency=12)
+        self.db.execute("DROP INDEX player_state_mutations_character")
+        self.db.execute("DROP TABLE player_state_creations")
+        self.db.execute(
+            "ALTER TABLE player_state_snapshots DROP COLUMN baseline_version"
+        )
+        self.db.execute(
+            "CREATE TABLE player_state_creations (unexpected TEXT)"
+        )
+
+        with self.assertRaisesRegex(
+            PlayerStoreError, "incompatible legacy player-state schema"
+        ):
+            self.store.verify_integrity()
+
+        self.assertFalse(self.db.in_transaction)
+        self.assertEqual(
+            self.db.execute(
+                "SELECT name FROM sqlite_master "
+                "WHERE type='table' AND name='player_state_creations'"
+            ).fetchone(),
+            ("player_state_creations",),
+        )
+        self.assertEqual(
+            self.db.execute(
+                "SELECT currency FROM player_state_snapshots "
+                "WHERE character_id='legacy'"
+            ).fetchone(),
+            (12,),
+        )
+
     def test_verify_integrity_rejects_missing_mutation_index_without_repair(self):
         self.store.create("hero", currency=25)
         self.db.execute("DROP INDEX player_state_mutations_character")
