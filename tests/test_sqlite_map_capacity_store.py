@@ -293,5 +293,58 @@ class SqliteMapCapacityStoreTests(unittest.TestCase):
                 self.assertFalse(self.db.in_transaction)
 
 
+    def test_constructor_rejects_persistent_trigger_without_side_effect(self):
+        self.db.execute("CREATE TABLE trigger_side_effects (value TEXT)")
+        self.db.execute(
+            """CREATE TRIGGER unexpected_capacity_trigger
+               AFTER INSERT ON map_capacity_limits
+               BEGIN
+                 INSERT INTO trigger_side_effects(value) VALUES ('executed');
+               END"""
+        )
+        with self.assertRaisesRegex(
+            MapCapacityStoreError, "unexpected map-capacity trigger"
+        ):
+            SqliteMapCapacityStore(self.db)
+        self.assertFalse(self.db.in_transaction)
+        self.assertEqual(
+            self.db.execute("SELECT count(*) FROM trigger_side_effects").fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            self.db.execute(
+                "SELECT type FROM sqlite_master "
+                "WHERE name='unexpected_capacity_trigger'"
+            ).fetchone(),
+            ("trigger",),
+        )
+
+    def test_constructor_rejects_temp_trigger_without_side_effect(self):
+        self.db.execute("CREATE TABLE trigger_side_effects (value TEXT)")
+        self.db.execute(
+            """CREATE TEMP TRIGGER unexpected_capacity_temp_trigger
+               AFTER INSERT ON map_capacity_limits
+               BEGIN
+                 INSERT INTO trigger_side_effects(value) VALUES ('executed');
+               END"""
+        )
+        with self.assertRaisesRegex(
+            MapCapacityStoreError, "unexpected map-capacity trigger"
+        ):
+            SqliteMapCapacityStore(self.db)
+        self.assertFalse(self.db.in_transaction)
+        self.assertEqual(
+            self.db.execute("SELECT count(*) FROM trigger_side_effects").fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            self.db.execute(
+                "SELECT type FROM sqlite_temp_master "
+                "WHERE name='unexpected_capacity_temp_trigger'"
+            ).fetchone(),
+            ("trigger",),
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
