@@ -645,6 +645,23 @@ class SqlitePlayerStateStoreTests(unittest.TestCase):
             self.store.verify_integrity()
         self.assertFalse(self.db.in_transaction)
 
+
+    def test_verify_integrity_rejects_missing_mutation_index_without_repair(self):
+        self.store.create("hero", currency=25)
+        self.db.execute("DROP INDEX player_state_mutations_character")
+
+        with self.assertRaisesRegex(
+            PlayerStoreError, "incompatible player-state mutation index"
+        ):
+            self.store.verify_integrity()
+
+        self.assertFalse(self.db.in_transaction)
+        self.assertIsNone(self.db.execute(
+            "SELECT name FROM sqlite_master "
+            "WHERE type='index' AND name='player_state_mutations_character'"
+        ).fetchone())
+        self.assertEqual(self.store.get("hero").currency, 25)
+
     def test_verify_integrity_requires_idle_connection(self):
         self.store.create("hero")
         self.db.execute("BEGIN")
