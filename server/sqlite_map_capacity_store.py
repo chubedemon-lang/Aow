@@ -128,6 +128,20 @@ class SqliteMapCapacityStore:
             raise MapCapacityStoreError("incompatible map-capacity schema")
 
     def _validate_schema(self):
+        # Map-capacity projections must not execute undeclared side effects.
+        # Check both persistent and connection-local TEMP triggers.
+        protected_tables = ("map_capacity_limits", "map_capacity_members")
+        placeholders = ", ".join("?" for _ in protected_tables)
+        triggers = self.db.execute(
+            "SELECT name FROM sqlite_master WHERE type='trigger' "
+            "AND tbl_name IN (" + placeholders + ") "
+            "UNION ALL "
+            "SELECT name FROM sqlite_temp_master WHERE type='trigger' "
+            "AND tbl_name IN (" + placeholders + ")",
+            protected_tables + protected_tables,
+        ).fetchall()
+        if triggers:
+            raise MapCapacityStoreError("unexpected map-capacity trigger")
         if self.db.execute("PRAGMA ignore_check_constraints").fetchone() != (0,):
             raise MapCapacityStoreError("SQLite CHECK constraints are disabled")
         self._validate_table_columns(
