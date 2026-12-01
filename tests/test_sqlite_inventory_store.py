@@ -430,6 +430,57 @@ class SqliteInventoryStoreTests(unittest.TestCase):
         )
 
 
+    def test_verify_integrity_rejects_persistent_trigger_without_side_effect_or_repair(self):
+        self.store.create("hero")
+        self.db.execute("CREATE TABLE inventory_trigger_effect (value INTEGER)")
+        self.db.execute(
+            "CREATE TRIGGER unexpected_inventory_trigger "
+            "AFTER INSERT ON inventory_mutations "
+            "BEGIN INSERT INTO inventory_trigger_effect VALUES (NEW.result_revision); END"
+        )
+
+        with self.assertRaisesRegex(InventoryStoreError, "unexpected inventory trigger"):
+            self.store.verify_integrity()
+
+        self.assertFalse(self.db.in_transaction)
+        self.assertEqual(
+            self.db.execute("SELECT count(*) FROM inventory_trigger_effect").fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            self.db.execute(
+                "SELECT name FROM sqlite_master WHERE type='trigger' "
+                "AND name='unexpected_inventory_trigger'"
+            ).fetchone(),
+            ("unexpected_inventory_trigger",),
+        )
+
+    def test_verify_integrity_rejects_temp_trigger_without_side_effect_or_repair(self):
+        self.store.create("hero")
+        self.store.apply("hero", "seed-item", 0, [("potion", 1)])
+        self.db.execute("CREATE TABLE inventory_temp_trigger_effect (value INTEGER)")
+        self.db.execute(
+            "CREATE TEMP TRIGGER unexpected_inventory_temp_trigger "
+            "AFTER INSERT ON inventory_items "
+            "BEGIN INSERT INTO inventory_temp_trigger_effect VALUES (NEW.quantity); END"
+        )
+
+        with self.assertRaisesRegex(InventoryStoreError, "unexpected inventory trigger"):
+            self.store.verify_integrity()
+
+        self.assertFalse(self.db.in_transaction)
+        self.assertEqual(
+            self.db.execute("SELECT count(*) FROM inventory_temp_trigger_effect").fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            self.db.execute(
+                "SELECT name FROM sqlite_temp_master WHERE type='trigger' "
+                "AND name='unexpected_inventory_temp_trigger'"
+            ).fetchone(),
+            ("unexpected_inventory_temp_trigger",),
+        )
+
     def test_verify_integrity_accepts_empty_and_mutated_histories(self):
         self.store.create("hero", capacity=3, max_stack=10)
         self.store.create("other")
