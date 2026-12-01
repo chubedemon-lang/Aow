@@ -710,6 +710,21 @@ class SqliteMapPositionStoreTests(unittest.TestCase):
         with self.assertRaises(MapPositionStoreError):
             self.store.verify_integrity()
 
+    def test_integrity_audit_detects_schema_drift_without_repair(self):
+        self.store.create("hero")
+        self.db.execute("DROP INDEX map_position_mutations_character")
+
+        with self.assertRaisesRegex(
+            MapPositionStoreError, "incompatible map-position mutation index"
+        ):
+            self.store.verify_integrity()
+
+        self.assertFalse(self.db.in_transaction)
+        self.assertIsNone(self.db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='index' "
+            "AND name='map_position_mutations_character'"
+        ).fetchone())
+
     def test_integrity_audit_requires_idle_connection(self):
         self.store.create("hero")
         self.db.execute("BEGIN")
