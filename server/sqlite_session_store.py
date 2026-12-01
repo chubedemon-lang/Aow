@@ -90,6 +90,9 @@ class SqliteSessionStore:
         # Session-table triggers can cause side effects outside this store.
         triggers = self.db.execute(
             "SELECT name FROM sqlite_master "
+            "WHERE type='trigger' AND tbl_name='durable_sessions' "
+            "UNION ALL "
+            "SELECT name FROM sqlite_temp_master "
             "WHERE type='trigger' AND tbl_name='durable_sessions'"
         ).fetchall()
         if triggers:
