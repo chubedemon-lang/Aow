@@ -444,6 +444,11 @@ class SqliteMapPositionStore:
         quick_check = self.db.execute("PRAGMA quick_check").fetchall()
         if quick_check != [("ok",)]:
             raise MapPositionStoreError("SQLite quick_check failed")
+
+        # The schema may have drifted after construction. Revalidate it inside
+        # this read snapshot so the audit never trusts stale constructor state.
+        self._validate_schema()
+
         foreign_key_errors = self.db.execute(
             "PRAGMA foreign_key_check"
         ).fetchall()
