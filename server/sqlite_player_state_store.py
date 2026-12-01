@@ -216,8 +216,14 @@ class SqlitePlayerStateStore:
             "player_state_mutations", _MUTATION_COLUMNS
         )
         if legacy_snapshot:
-            # The historical read-only audit format predates both artifacts.
-            # Do not initialize or migrate either one during an audit.
+            # The historical read-only format predates both artifacts. Their
+            # presence is schema drift, not an invitation to inspect or repair.
+            unexpected = self.db.execute(
+                "SELECT name FROM sqlite_master WHERE name IN "
+                "('player_state_creations', 'player_state_mutations_character')"
+            ).fetchall()
+            if unexpected:
+                raise PlayerStoreError("incompatible legacy player-state schema")
             return
         self._validate_table_columns(
             "player_state_creations", _CREATION_COLUMNS
