@@ -366,6 +366,8 @@ class SqlitePlayerStateStore:
             self.db.execute(
                 "SELECT name FROM sqlite_master LIMIT 1"
             ).fetchone()
+            # Detect schema drift after store construction without repairing it.
+            self._validate_schema()
             return self._verify_integrity_snapshot()
         finally:
             if self.db.in_transaction:
