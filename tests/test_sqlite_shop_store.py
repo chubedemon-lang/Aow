@@ -543,5 +543,57 @@ class SqliteShopStoreTests(unittest.TestCase):
                       1 AS inventory_revision"""
         )
 
+    def _assert_shop_trigger_rejected_without_dependency_side_effects(self, *, temporary):
+        connection = sqlite3.connect(":memory:", isolation_level=None)
+        self.addCleanup(connection.close)
+        connection.execute(
+            """CREATE TABLE shop_purchase_receipts (
+                request_id TEXT PRIMARY KEY CHECK(length(request_id) BETWEEN 1 AND 128),
+                character_id TEXT NOT NULL CHECK(length(character_id) BETWEEN 1 AND 128),
+                payload_json TEXT NOT NULL,
+                result_json TEXT NOT NULL,
+                player_revision INTEGER NOT NULL CHECK(player_revision > 0),
+                inventory_revision INTEGER NOT NULL CHECK(inventory_revision > 0)
+            )"""
+        )
+        connection.execute("CREATE TABLE trigger_side_effects (value INTEGER)")
+        prefix = "CREATE TEMP TRIGGER" if temporary else "CREATE TRIGGER"
+        connection.execute(
+            prefix + """ reject_shop_receipt BEFORE INSERT ON shop_purchase_receipts
+                BEGIN INSERT INTO trigger_side_effects VALUES (1); END"""
+        )
+        with self.assertRaisesRegex(ShopStoreError, "unexpected shop receipt trigger"):
+            SqliteShopStore(connection, {})
+        self.assertEqual(
+            connection.execute("SELECT count(*) FROM trigger_side_effects").fetchone()[0],
+            0,
+        )
+        catalog = "sqlite_temp_master" if temporary else "sqlite_master"
+        self.assertEqual(
+            connection.execute(
+                "SELECT count(*) FROM " + catalog +
+                " WHERE type='trigger' AND tbl_name='shop_purchase_receipts'"
+            ).fetchone()[0],
+            1,
+        )
+        tables = {
+            row[0] for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            )
+        }
+        self.assertEqual(tables, {"shop_purchase_receipts", "trigger_side_effects"})
+        self.assertFalse(connection.in_transaction)
+
+    def test_store_rejects_persistent_receipt_trigger_before_dependencies(self):
+        self._assert_shop_trigger_rejected_without_dependency_side_effects(
+            temporary=False
+        )
+
+    def test_store_rejects_temporary_receipt_trigger_before_dependencies(self):
+        self._assert_shop_trigger_rejected_without_dependency_side_effects(
+            temporary=True
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
