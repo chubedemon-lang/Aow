@@ -202,6 +202,17 @@ class SqliteShopStore:
             "PRAGMA foreign_key_list(shop_purchase_receipts)"
         ).fetchall():
             raise ShopStoreError("unexpected shop receipt foreign key")
+
+        # Triggers can mutate unrelated state when a receipt is written.
+        # Reject persistent and connection-local triggers before using this store.
+        for catalog in ("sqlite_master", "sqlite_temp_master"):
+            triggers = self.db.execute(
+                "SELECT name FROM " + catalog +
+                " WHERE type='trigger' AND tbl_name=?",
+                ("shop_purchase_receipts",),
+            ).fetchall()
+            if triggers:
+                raise ShopStoreError("unexpected shop receipt trigger")
         return True
 
     @staticmethod
