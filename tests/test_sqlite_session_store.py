@@ -1192,6 +1192,58 @@ class SqliteSessionStoreTests(unittest.TestCase):
             self.store.resolve(original)
 
 
+    def test_integrity_audit_rejects_table_trigger_without_executing_or_removing_it(self):
+        self.store.issue(509)
+        self.db.execute("CREATE TABLE trigger_side_effect (value INTEGER)")
+        self.db.execute(
+            "CREATE TRIGGER unexpected_session_trigger "
+            "AFTER INSERT ON durable_sessions "
+            "BEGIN INSERT INTO trigger_side_effect VALUES (NEW.account_id); END"
+        )
+
+        with self.assertRaisesRegex(SessionError, "invalid session store"):
+            self.store.verify_integrity()
+
+        self.assertFalse(self.db.in_transaction)
+        self.assertEqual(
+            self.db.execute("SELECT count(*) FROM trigger_side_effect").fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            self.db.execute(
+                "SELECT name FROM sqlite_master "
+                "WHERE type='trigger' AND name='unexpected_session_trigger'"
+            ).fetchone(),
+            ("unexpected_session_trigger",),
+        )
+
+
+    def test_integrity_audit_rejects_temp_table_trigger_without_executing_or_removing_it(self):
+        self.store.issue(510)
+        self.db.execute("CREATE TABLE trigger_side_effect (value INTEGER)")
+        self.db.execute(
+            "CREATE TEMP TRIGGER unexpected_temp_session_trigger "
+            "AFTER INSERT ON durable_sessions "
+            "BEGIN INSERT INTO trigger_side_effect VALUES (NEW.account_id); END"
+        )
+
+        with self.assertRaisesRegex(SessionError, "invalid session store"):
+            self.store.verify_integrity()
+
+        self.assertFalse(self.db.in_transaction)
+        self.assertEqual(
+            self.db.execute("SELECT count(*) FROM trigger_side_effect").fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            self.db.execute(
+                "SELECT name FROM sqlite_temp_master "
+                "WHERE type='trigger' AND name='unexpected_temp_session_trigger'"
+            ).fetchone(),
+            ("unexpected_temp_session_trigger",),
+        )
+
+
     def test_integrity_audit_rejects_missing_expiry_index_without_repair(self):
         self.store.issue(508)
         self.db.execute("DROP INDEX durable_sessions_expiry")
