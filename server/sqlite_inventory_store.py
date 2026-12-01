@@ -18,6 +18,13 @@ _MAX_RECEIPT_JSON_BYTES = 512 * 1024
 _ID_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _QUEST_AWARD_MUTATION_ID_PATTERN = re.compile(r"^quest-[0-9a-f]{64}$")
 
+_INVENTORY_TABLE_NAMES = (
+    "inventory_snapshots",
+    "inventory_creations",
+    "inventory_items",
+    "inventory_mutations",
+)
+
 _INVENTORY_SNAPSHOT_COLUMNS = {
     "character_id": ("TEXT", 0, 1, None),
     "capacity": ("INTEGER", 1, 0, None),
@@ -240,6 +247,19 @@ class SqliteInventoryStore:
 
     def _validate_schema(self):
         """Validate persisted inventory tables, ownership links and mutation index."""
+        placeholders = ", ".join("?" for _ in _INVENTORY_TABLE_NAMES)
+        parameters = _INVENTORY_TABLE_NAMES + _INVENTORY_TABLE_NAMES
+        triggers = self.db.execute(
+            "SELECT name FROM sqlite_master "
+            "WHERE type='trigger' AND tbl_name IN (" + placeholders + ") "
+            "UNION ALL "
+            "SELECT name FROM sqlite_temp_master "
+            "WHERE type='trigger' AND tbl_name IN (" + placeholders + ")",
+            parameters,
+        ).fetchall()
+        if triggers:
+            raise InventoryStoreError("unexpected inventory trigger")
+
         self._validate_table_columns(
             "inventory_snapshots", _INVENTORY_SNAPSHOT_COLUMNS
         )
