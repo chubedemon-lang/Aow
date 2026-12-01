@@ -87,6 +87,14 @@ class SqliteSessionStore:
         if table != ("table",):
             raise ValueError("incompatible durable session table")
 
+        # Session-table triggers can cause side effects outside this store.
+        triggers = self.db.execute(
+            "SELECT name FROM sqlite_master "
+            "WHERE type='trigger' AND tbl_name='durable_sessions'"
+        ).fetchall()
+        if triggers:
+            raise ValueError("unexpected durable session trigger")
+
         expected_columns = {
             "token_hash": ("BLOB", 0, 1, None),
             "account_id": ("INTEGER", 1, 0, None),
