@@ -232,6 +232,10 @@ def inspect_synthetic_database(database):
         resolved = path.resolve(strict=True)
         uri = resolved.as_uri() + "?mode=ro"
         connection = sqlite3.connect(uri, uri=True, timeout=3)
+        # Treat every schema object as untrusted during this read-only audit.
+        # query_only is defense in depth in addition to SQLite URI mode=ro.
+        connection.execute("PRAGMA trusted_schema = OFF")
+        connection.execute("PRAGMA query_only = ON")
     except PreflightError:
         raise
     except (OSError, RuntimeError, ValueError, sqlite3.Error) as exc:
