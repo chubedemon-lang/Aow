@@ -284,5 +284,48 @@ class SqliteQuestInventoryAwardStoreTests(unittest.TestCase):
             ("view",),
         )
 
+    def _assert_constructor_rejects_award_trigger(self, *, temporary):
+        self.db.execute("DROP INDEX quest_inventory_awards_character")
+        self.db.execute("CREATE TABLE trigger_side_effects (value INTEGER)")
+        prefix = "CREATE TEMP TRIGGER" if temporary else "CREATE TRIGGER"
+        self.db.execute(
+            prefix + """ unexpected_quest_award_trigger
+                AFTER INSERT ON quest_inventory_awards
+                BEGIN INSERT INTO trigger_side_effects VALUES (1); END"""
+        )
+
+        with self.assertRaisesRegex(
+            QuestInventoryAwardError,
+            "unexpected quest inventory award trigger",
+        ):
+            SqliteQuestInventoryAwardStore(self.db, self.inventory)
+
+        catalog = "sqlite_temp_master" if temporary else "sqlite_master"
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM " + catalog +
+                " WHERE type='trigger' AND tbl_name='quest_inventory_awards'"
+            ).fetchone()[0],
+            1,
+        )
+        self.assertEqual(
+            self.db.execute("SELECT count(*) FROM trigger_side_effects").fetchone()[0],
+            0,
+        )
+        self.assertIsNone(
+            self.db.execute(
+                "SELECT 1 FROM sqlite_master "
+                "WHERE type='index' AND name='quest_inventory_awards_character'"
+            ).fetchone()
+        )
+        self.assertFalse(self.db.in_transaction)
+
+    def test_constructor_rejects_persistent_award_trigger_before_index_creation(self):
+        self._assert_constructor_rejects_award_trigger(temporary=False)
+
+    def test_constructor_rejects_temp_award_trigger_before_index_creation(self):
+        self._assert_constructor_rejects_award_trigger(temporary=True)
+
+
 if __name__ == "__main__":
     unittest.main()
