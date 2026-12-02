@@ -63,3 +63,10 @@ This GitHub repository is public. Never commit the original APK, proprietary ext
 - Integrity validation passes the captured clock value into the shared row validator, so future-dated sessions are rejected just as they are during token resolution.
 - The audit remains read-only: it does not purge expired rows, repair state, or emit token digests. Added regression coverage for counts, future timestamps, and preservation of corrupt rows on failure.
 - This is local persistence hardening only. It does not establish AOW authentication, handshake, login messages, or APK compatibility. See [SESSION_STORE_INTEGRITY.md](SESSION_STORE_INTEGRITY.md).
+
+
+## Synthetic loopback TCP harness — 2026-12-03
+
+- Added a bounded IPv4-loopback-only TCP harness around the existing generic SocketFrameChannel. It requires a fresh caller-created CallbackFrameReader per client (reader reuse is rejected), uses a caller-supplied handler, supports an ephemeral loopback port, caps active clients, and provides bounded shutdown.
+- The harness defines no AOW frame format, serializer, authentication, handshake, message IDs or gameplay semantics. Its tests use only synthetic bytes and local socket connections.
+- This does not enable the AOW transport adapter or change the localhost-only deployment restriction. See [SYNTHETIC_TCP_TEST_SERVER.md](SYNTHETIC_TCP_TEST_SERVER.md).
