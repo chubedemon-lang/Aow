@@ -85,7 +85,26 @@ class SyntheticTcpServerTests(unittest.TestCase):
             server.start()
 
     def test_fragmented_and_coalesced_frames_round_trip(self):
-        server = self.make_server(lambda frame: frame.upper())
+        prefix_seen = threading.Event()
+
+        def observed_probe(prefix):
+            if not prefix:
+                return None
+            prefix_seen.set()
+            return prefix[0] + 1
+
+        def observed_reader_factory():
+            return CallbackFrameReader(
+                observed_probe,
+                max_frame_bytes=64,
+                max_buffer_bytes=64,
+                max_probe_bytes=1,
+            )
+
+        server = self.make_server(
+            lambda frame: frame.upper(),
+            reader_factory=observed_reader_factory,
+        )
         client = None
         try:
             address = server.start()
@@ -93,10 +112,11 @@ class SyntheticTcpServerTests(unittest.TestCase):
             client.settimeout(2.0)
 
             client.sendall(b"\x02a")
+            self.assertTrue(prefix_seen.wait(2.0))
             client.sendall(b"b\x01c")
 
-            # The reader returns complete synthetic frames including their
-            # caller-defined prefix; the handler returns already-encoded bytes.
+            # The first frame was observed incomplete before the tail and
+            # second frame arrived together; the handler returns encoded bytes.
             self.assertEqual(recv_exact(client, 5), b"\x02AB\x01C")
         finally:
             if client is not None:
