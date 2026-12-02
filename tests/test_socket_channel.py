@@ -297,7 +297,7 @@ class SocketFrameChannelTests(unittest.TestCase):
     def test_drains_complete_buffered_frames_before_reporting_peer_eof(self):
         channel, peer, _reader = make_channel()
         try:
-            peer.sendall(b"\\x01A\\x02BC")
+            peer.sendall(b"\x01A\x02BC")
             peer.shutdown(socket.SHUT_WR)
 
             self.assertEqual(channel.receive_frame(), b"\\x01A")
