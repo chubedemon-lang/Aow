@@ -300,9 +300,9 @@ class SocketFrameChannelTests(unittest.TestCase):
             peer.sendall(b"\x01A\x02BC")
             peer.shutdown(socket.SHUT_WR)
 
-            self.assertEqual(channel.receive_frame(), b"\\x01A")
+            self.assertEqual(channel.receive_frame(), b"\x01A")
             self.assertFalse(channel.read_eof)
-            self.assertEqual(channel.receive_frame(), b"\\x02BC")
+            self.assertEqual(channel.receive_frame(), b"\x02BC")
             self.assertFalse(channel.read_eof)
             self.assertIsNone(channel.receive_frame())
             self.assertTrue(channel.read_eof)
