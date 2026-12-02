@@ -296,13 +296,17 @@ class SqliteAuthorizedCharacterServiceTests(unittest.TestCase):
     def test_bootstrap_rolls_back_all_rows_if_map_insert_fails(self):
         SqlitePlayerStateStore(self.db)
         SqliteMapPositionStore(self.db)
-        self.db.execute(
-            """CREATE TRIGGER reject_bootstrap_map
-               BEFORE INSERT ON map_position_snapshots
-               BEGIN SELECT RAISE(ABORT, 'map snapshot unavailable'); END"""
+        self.db.set_authorizer(
+            lambda action, arg1, _arg2, _database, _trigger: (
+                sqlite3.SQLITE_DENY
+                if action == sqlite3.SQLITE_INSERT
+                and arg1 == "map_position_snapshots"
+                else sqlite3.SQLITE_OK
+            )
         )
-        with self.assertRaises(MapPositionAlreadyExists):
+        with self.assertRaisesRegex(sqlite3.DatabaseError, "not authorized"):
             self.service.create_with_initial_state(self.owner_token, "Alice")
+        self.db.set_authorizer(None)
         for table in (
             "characters", "wallets", "player_state_snapshots",
             "map_position_snapshots",

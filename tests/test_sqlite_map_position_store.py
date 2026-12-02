@@ -359,22 +359,20 @@ class SqliteMapPositionStoreTests(unittest.TestCase):
     def test_nested_mutation_failure_rolls_back_only_its_savepoint(self):
         self.store.create("p1")
         self.db.execute("CREATE TABLE caller_work (value INTEGER)")
-        self.db.execute(
-            """CREATE TRIGGER reject_map_receipt
-               BEFORE INSERT ON map_position_mutations
-               BEGIN
-                   SELECT RAISE(ABORT, 'synthetic receipt failure');
-               END"""
-        )
-        self.db.commit()
-
         self.db.execute("BEGIN")
         self.db.execute("INSERT INTO caller_work VALUES (7)")
-        with self.assertRaisesRegex(
-            sqlite3.IntegrityError, "synthetic receipt failure"
-        ):
+        self.db.set_authorizer(
+            lambda action, arg1, _arg2, _database, _trigger: (
+                sqlite3.SQLITE_DENY
+                if action == sqlite3.SQLITE_INSERT
+                and arg1 == "map_position_mutations"
+                else sqlite3.SQLITE_OK
+            )
+        )
+        with self.assertRaisesRegex(sqlite3.DatabaseError, "not authorized"):
             self.store.enter("p1", "failed-enter", 0, 4, 10, 20)
 
+        self.db.set_authorizer(None)
         self.assertTrue(self.db.in_transaction)
         self.assertEqual(self.store.get("p1"), MapPosition(revision=0))
         self.assertEqual(
@@ -809,6 +807,85 @@ class SqliteMapPositionStoreTests(unittest.TestCase):
             self.store.verify_integrity()
         self.assertFalse(self.db.in_transaction)
         self.db.execute("PRAGMA ignore_check_constraints = OFF")
+
+
+    def test_write_rejects_persistent_trigger_added_after_construction(self):
+        self.store.create("hero")
+        self.db.execute(
+            """CREATE TRIGGER unexpected_map_snapshot_write
+               BEFORE UPDATE ON map_position_snapshots
+               BEGIN
+                   SELECT RAISE(ABORT, 'unexpected trigger');
+               END"""
+        )
+        self.db.commit()
+
+        with self.assertRaisesRegex(
+            MapPositionStoreError, "unexpected map-position trigger"
+        ):
+            self.store.enter("hero", "blocked-by-trigger", 0, 7, 10, 20)
+
+        self.assertFalse(self.db.in_transaction)
+        self.assertEqual(self.store.get("hero"), MapPosition())
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM map_position_mutations"
+            ).fetchone()[0],
+            0,
+        )
+        self.assertIsNotNone(self.db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='trigger' "
+            "AND name='unexpected_map_snapshot_write'"
+        ).fetchone())
+
+    def test_write_rejects_temp_trigger_added_after_construction(self):
+        self.store.create("hero")
+        self.db.execute(
+            """CREATE TEMP TRIGGER unexpected_temp_map_receipt
+               BEFORE INSERT ON map_position_mutations
+               BEGIN
+                   SELECT RAISE(ABORT, 'unexpected temp trigger');
+               END"""
+        )
+
+        with self.assertRaisesRegex(
+            MapPositionStoreError, "unexpected map-position trigger"
+        ):
+            self.store.enter("hero", "blocked-by-temp-trigger", 0, 7, 10, 20)
+
+        self.assertFalse(self.db.in_transaction)
+        self.assertEqual(self.store.get("hero"), MapPosition())
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM map_position_mutations"
+            ).fetchone()[0],
+            0,
+        )
+        self.assertIsNotNone(self.db.execute(
+            "SELECT 1 FROM sqlite_temp_master WHERE type='trigger' "
+            "AND name='unexpected_temp_map_receipt'"
+        ).fetchone())
+
+    def test_integrity_audit_rejects_trigger_added_after_construction(self):
+        self.store.create("hero")
+        self.db.execute(
+            """CREATE TEMP TRIGGER unexpected_temp_map_snapshot
+               BEFORE UPDATE ON map_position_snapshots
+               BEGIN
+                   SELECT RAISE(ABORT, 'unexpected temp trigger');
+               END"""
+        )
+
+        with self.assertRaisesRegex(
+            MapPositionStoreError, "unexpected map-position trigger"
+        ):
+            self.store.verify_integrity()
+
+        self.assertFalse(self.db.in_transaction)
+        self.assertIsNotNone(self.db.execute(
+            "SELECT 1 FROM sqlite_temp_master WHERE type='trigger' "
+            "AND name='unexpected_temp_map_snapshot'"
+        ).fetchone())
 
 
 if __name__ == "__main__":

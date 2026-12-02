@@ -179,8 +179,24 @@ class SqliteMapPositionStore:
         if len(rows) != len(expected_columns) or actual_columns != expected_columns:
             raise MapPositionStoreError("incompatible map-position schema")
 
+    def _validate_no_triggers(self):
+        """Reject undeclared persistent and connection-local map triggers."""
+        tables = ("map_position_snapshots", "map_position_mutations")
+        placeholders = ", ".join("?" for _ in tables)
+        triggers = self.db.execute(
+            "SELECT name FROM sqlite_master WHERE type='trigger' "
+            "AND tbl_name IN (" + placeholders + ") "
+            "UNION ALL "
+            "SELECT name FROM sqlite_temp_master WHERE type='trigger' "
+            "AND tbl_name IN (" + placeholders + ")",
+            tables + tables,
+        ).fetchall()
+        if triggers:
+            raise MapPositionStoreError("unexpected map-position trigger")
+
     def _validate_schema(self):
         """Validate persisted layouts, ownership FK and mutation index."""
+        self._validate_no_triggers()
         self._validate_table_columns(
             "map_position_snapshots", _MAP_POSITION_SNAPSHOT_COLUMNS
         )
@@ -327,7 +343,8 @@ class SqliteMapPositionStore:
             probe.close()
 
     def _validate_runtime_constraints(self):
-        """Fail closed if SQLite constraint enforcement changed after bootstrap."""
+        """Fail closed if SQLite enforcement or map triggers changed after bootstrap."""
+        self._validate_no_triggers()
         if self.db.execute("PRAGMA foreign_keys").fetchone() != (1,):
             raise MapPositionStoreError("SQLite foreign keys are disabled")
         if self.db.execute("PRAGMA ignore_check_constraints").fetchone() != (0,):
