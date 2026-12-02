@@ -260,6 +260,7 @@ class SocketFrameChannelTests(unittest.TestCase):
         channel, peer, _reader = make_channel()
         write_started = threading.Event()
         release_write = threading.Event()
+        shutdown_started = threading.Event()
         shutdown_finished = threading.Event()
         send_results = []
         shutdown_results = []
@@ -278,6 +279,7 @@ class SocketFrameChannelTests(unittest.TestCase):
                 errors.append(exc)
 
         def shutdown():
+            shutdown_started.set()
             try:
                 shutdown_results.append(channel.shutdown_write())
             except BaseException as exc:
@@ -293,7 +295,8 @@ class SocketFrameChannelTests(unittest.TestCase):
 
                 closer = threading.Thread(target=shutdown)
                 closer.start()
-                self.assertFalse(shutdown_finished.wait(timeout=0.05))
+                self.assertTrue(shutdown_started.wait(timeout=1.0))
+                self.assertFalse(shutdown_finished.is_set())
 
                 release_write.set()
                 sender.join(timeout=1.0)
