@@ -337,5 +337,55 @@ class DurableRewardTests(unittest.TestCase):
             ledger.verify_integrity()
 
 
+    def _assert_grant_rejects_reward_trigger(self, *, temporary):
+        self.db.execute("CREATE TABLE trigger_side_effects (value INTEGER)")
+        prefix = "CREATE TEMP TRIGGER" if temporary else "CREATE TRIGGER"
+        self.db.execute(
+            prefix + """ unexpected_reward_trigger
+                AFTER INSERT ON reward_receipts
+                BEGIN INSERT INTO trigger_side_effects VALUES (1); END"""
+        )
+
+        with self.assertRaisesRegex(RewardConflict, "unexpected reward ledger trigger"):
+            self.ledger.grant_once("triggered", "p1", 3, "gem", 2)
+
+        catalog = "sqlite_temp_master" if temporary else "sqlite_master"
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM " + catalog +
+                " WHERE type='trigger' AND tbl_name='reward_receipts'"
+            ).fetchone()[0],
+            1,
+        )
+        self.assertEqual(
+            self.db.execute("SELECT count(*) FROM trigger_side_effects").fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            self.db.execute("SELECT count(*) FROM reward_receipts").fetchone()[0],
+            0,
+        )
+        self.assertFalse(self.db.in_transaction)
+
+    def test_grant_rejects_persistent_reward_trigger_without_side_effect(self):
+        self._assert_grant_rejects_reward_trigger(temporary=False)
+
+    def test_grant_rejects_temp_reward_trigger_without_side_effect(self):
+        self._assert_grant_rejects_reward_trigger(temporary=True)
+
+    def test_integrity_rejects_reward_trigger_and_releases_snapshot(self):
+        self.ledger.grant_once("safe", "p1", 3, "gem", 1)
+        self.db.execute(
+            """CREATE TRIGGER unexpected_reward_audit_trigger
+               AFTER INSERT ON reward_receipts
+               BEGIN SELECT 1; END"""
+        )
+        self.db.commit()
+        with self.assertRaisesRegex(RewardConflict, "unexpected reward ledger trigger"):
+            self.ledger.verify_integrity()
+        self.assertFalse(self.db.in_transaction)
+
+
+
 if __name__ == "__main__":
     unittest.main()
