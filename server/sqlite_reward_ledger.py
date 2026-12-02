@@ -20,6 +20,7 @@ class SqliteRewardLedger:
         if connection.in_transaction:
             raise ValueError("connection must not have an active transaction")
         self.db = connection
+        self._reject_unexpected_triggers()
         self.db.execute("""CREATE TABLE IF NOT EXISTS reward_balances (
             player_id TEXT NOT NULL, item_id TEXT NOT NULL,
             quantity INTEGER NOT NULL CHECK(
@@ -33,6 +34,20 @@ class SqliteRewardLedger:
                 typeof(quantity) = 'integer'
                 AND quantity BETWEEN 1 AND 9223372036854775807))""")
         self.db.commit()
+
+    def _reject_unexpected_triggers(self) -> None:
+        """Fail closed if reward-owned tables have undeclared SQLite triggers."""
+        tables = ("reward_balances", "reward_receipts", "quest_award_keys")
+        placeholders = ",".join("?" for _ in tables)
+        for catalog in ("sqlite_master", "sqlite_temp_master"):
+            trigger = self.db.execute(
+                "SELECT name, tbl_name FROM " + catalog +
+                " WHERE type='trigger' AND tbl_name IN (" + placeholders + ") "
+                "LIMIT 1",
+                tables,
+            ).fetchone()
+            if trigger is not None:
+                raise RewardConflict("unexpected reward ledger trigger")
 
     @staticmethod
     def _validate_quantity(quantity: int) -> None:
@@ -96,6 +111,9 @@ class SqliteRewardLedger:
             raise ValueError("connection must not have an active transaction")
         self.db.execute("BEGIN IMMEDIATE")
         try:
+            # Recheck under the write lock: a trigger may have been attached
+            # after this ledger instance was constructed.
+            self._reject_unexpected_triggers()
             previous = self.db.execute(
                 "SELECT player_id, quest_id, item_id, quantity FROM reward_receipts WHERE request_id=?",
                 (request_id,)).fetchone()
@@ -150,6 +168,7 @@ class SqliteRewardLedger:
         with fetchall().
         """
         try:
+            self._reject_unexpected_triggers()
             if any(
                 tuple(row) != ("ok",)
                 for row in self.db.execute("PRAGMA quick_check")
