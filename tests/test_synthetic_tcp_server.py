@@ -92,12 +92,12 @@ class SyntheticTcpServerTests(unittest.TestCase):
             client = socket.create_connection(address, timeout=2.0)
             client.settimeout(2.0)
 
-            client.sendall(b"\x02a")
-            client.sendall(b"b\x01c")
+            client.sendall(b"\\x02a")
+            client.sendall(b"b\\x01c")
 
             # The reader returns complete synthetic frames including their
             # caller-defined prefix; the handler returns already-encoded bytes.
-            self.assertEqual(recv_exact(client, 5), b"\x02AB\x01C")
+            self.assertEqual(recv_exact(client, 5), b"\\x02AB\\x01C")
         finally:
             if client is not None:
                 client.close()
@@ -109,10 +109,10 @@ class SyntheticTcpServerTests(unittest.TestCase):
         try:
             client = socket.create_connection(server.start(), timeout=2.0)
             client.settimeout(2.0)
-            client.sendall(b"\x01a\x01b")
+            client.sendall(b"\\x01a\\x01b")
             client.shutdown(socket.SHUT_WR)
 
-            self.assertEqual(recv_exact(client, 4), b"\x01a\x01b")
+            self.assertEqual(recv_exact(client, 4), b"\\x01a\\x01b")
             self.assertEqual(client.recv(1), b"")
             self.assertTrue(wait_until(lambda: server.active_connections == 0))
         finally:
@@ -133,8 +133,8 @@ class SyntheticTcpServerTests(unittest.TestCase):
             second.settimeout(2.0)
             self.assertEqual(second.recv(1), b"")
 
-            first.sendall(b"\x01a")
-            self.assertEqual(recv_exact(first, 2), b"\x01a")
+            first.sendall(b"\\x01a")
+            self.assertEqual(recv_exact(first, 2), b"\\x01a")
             self.assertEqual(server.active_connections, 1)
         finally:
             if second is not None:
@@ -149,7 +149,7 @@ class SyntheticTcpServerTests(unittest.TestCase):
         try:
             client = socket.create_connection(server.start(), timeout=2.0)
             client.settimeout(2.0)
-            client.sendall(b"\x01a")
+            client.sendall(b"\\x01a")
             self.assertEqual(client.recv(1), b"")
             self.assertTrue(wait_until(lambda: server.active_connections == 0))
         finally:
@@ -170,10 +170,10 @@ class SyntheticTcpServerTests(unittest.TestCase):
         client = None
         try:
             client = socket.create_connection(server.start(), timeout=2.0)
-            client.sendall(b"\x01a")
+            client.sendall(b"\\x01a")
             self.assertTrue(entered.wait(2.0))
 
-            self.assertFalse(server.close(timeout_seconds=0.05))
+            self.assertFalse(server.close(timeout_seconds=1.0))
             release.set()
             self.assertTrue(server.close(timeout_seconds=2.0))
         finally:
