@@ -163,6 +163,34 @@ class SyntheticTcpServerTests(unittest.TestCase):
                 first.close()
             self.assertTrue(server.close())
 
+    def test_reader_factory_cannot_share_one_reader_between_clients(self):
+        shared_reader = make_reader()
+        server = self.make_server(
+            lambda frame: frame,
+            reader_factory=lambda: shared_reader,
+            max_clients=2,
+        )
+        first = second = None
+        try:
+            address = server.start()
+            first = socket.create_connection(address, timeout=2.0)
+            first.settimeout(2.0)
+            self.assertTrue(wait_until(lambda: server.active_connections == 1))
+
+            second = socket.create_connection(address, timeout=2.0)
+            second.settimeout(2.0)
+            self.assertEqual(second.recv(1), b"")
+
+            first.sendall(b"\\x01a")
+            self.assertEqual(recv_exact(first, 2), b"\\x01a")
+            self.assertEqual(server.active_connections, 1)
+        finally:
+            if second is not None:
+                second.close()
+            if first is not None:
+                first.close()
+            self.assertTrue(server.close())
+
     def test_invalid_handler_response_closes_only_that_connection(self):
         server = self.make_server(lambda frame: bytearray(frame))
         client = None
