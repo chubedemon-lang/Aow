@@ -110,13 +110,9 @@ class SyntheticTcpServerTests(unittest.TestCase):
             address = server.start()
             client = socket.create_connection(address, timeout=2.0)
             client.settimeout(2.0)
-
             client.sendall(b"\x02a")
             self.assertTrue(prefix_seen.wait(2.0))
             client.sendall(b"b\x01c")
-
-            # The first frame was observed incomplete before the tail and
-            # second frame arrived together; the handler returns encoded bytes.
             self.assertEqual(recv_exact(client, 5), b"\x02AB\x01C")
         finally:
             if client is not None:
@@ -131,7 +127,6 @@ class SyntheticTcpServerTests(unittest.TestCase):
             client.settimeout(2.0)
             client.sendall(b"\x01a\x01b")
             client.shutdown(socket.SHUT_WR)
-
             self.assertEqual(recv_exact(client, 4), b"\x01a\x01b")
             self.assertEqual(client.recv(1), b"")
             self.assertTrue(wait_until(lambda: server.active_connections == 0))
@@ -148,14 +143,47 @@ class SyntheticTcpServerTests(unittest.TestCase):
             first = socket.create_connection(address, timeout=2.0)
             first.settimeout(2.0)
             self.assertTrue(wait_until(lambda: server.active_connections == 1))
+            second = socket.create_connection(address, timeout=2.0)
+            second.settimeout(2.0)
+            self.assertEqual(second.recv(1), b"")
+            first.sendall(b"\x01a")
+            self.assertEqual(recv_exact(first, 2), b"\x01a")
+            self.assertEqual(server.active_connections, 1)
+        finally:
+            if second is not None:
+                second.close()
+            if first is not None:
+                first.close()
+            self.assertTrue(server.close())
+
+    def test_capacity_rejection_does_not_invoke_reader_factory(self):
+        factory_calls = []
+
+        def counted_factory():
+            factory_calls.append(True)
+            return make_reader()
+
+        server = self.make_server(
+            lambda frame: frame,
+            reader_factory=counted_factory,
+            max_clients=1,
+        )
+        first = second = None
+        try:
+            address = server.start()
+            first = socket.create_connection(address, timeout=2.0)
+            first.settimeout(2.0)
+            self.assertTrue(wait_until(lambda: server.active_connections == 1))
+            self.assertEqual(len(factory_calls), 1)
 
             second = socket.create_connection(address, timeout=2.0)
             second.settimeout(2.0)
             self.assertEqual(second.recv(1), b"")
+            self.assertTrue(wait_until(lambda: server.active_connections == 1))
+            self.assertEqual(len(factory_calls), 1)
 
             first.sendall(b"\x01a")
             self.assertEqual(recv_exact(first, 2), b"\x01a")
-            self.assertEqual(server.active_connections, 1)
         finally:
             if second is not None:
                 second.close()
@@ -176,11 +204,9 @@ class SyntheticTcpServerTests(unittest.TestCase):
             first = socket.create_connection(address, timeout=2.0)
             first.settimeout(2.0)
             self.assertTrue(wait_until(lambda: server.active_connections == 1))
-
             second = socket.create_connection(address, timeout=2.0)
             second.settimeout(2.0)
             self.assertEqual(second.recv(1), b"")
-
             first.sendall(b"\x01a")
             self.assertEqual(recv_exact(first, 2), b"\x01a")
             self.assertEqual(server.active_connections, 1)
@@ -220,7 +246,6 @@ class SyntheticTcpServerTests(unittest.TestCase):
             client = socket.create_connection(server.start(), timeout=2.0)
             client.sendall(b"\x01a")
             self.assertTrue(entered.wait(2.0))
-
             self.assertFalse(server.close(timeout_seconds=1.0))
             release.set()
             self.assertTrue(server.close(timeout_seconds=2.0))
