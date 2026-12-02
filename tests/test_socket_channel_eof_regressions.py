@@ -35,10 +35,10 @@ class CompleteBeforeTruncatedEofTests(unittest.TestCase):
         )
         try:
             # One complete synthetic frame followed by an incomplete one.
-            peer.sendall(b"\\x01A\\x03b")
+            peer.sendall(b"\x01A\x03b")
             peer.shutdown(socket.SHUT_WR)
 
-            self.assertEqual(channel.receive_frame(), b"\\x01A")
+            self.assertEqual(channel.receive_frame(), b"\x01A")
             self.assertFalse(channel.read_eof)
 
             with self.assertRaises(TruncatedFrame) as caught:
