@@ -256,6 +256,60 @@ class SocketFrameChannelTests(unittest.TestCase):
             channel.close()
             peer.close()
 
+    def test_shutdown_write_waits_for_in_flight_write(self):
+        channel, peer, _reader = make_channel()
+        write_started = threading.Event()
+        release_write = threading.Event()
+        shutdown_finished = threading.Event()
+        send_results = []
+        shutdown_results = []
+        errors = []
+
+        def blocked_write(_send, payload, *, max_bytes):
+            write_started.set()
+            if not release_write.wait(timeout=2.0):
+                raise AssertionError("test did not release the in-flight write")
+            return len(payload)
+
+        def send():
+            try:
+                send_results.append(channel.send_bytes(b"before-eof"))
+            except BaseException as exc:
+                errors.append(exc)
+
+        def shutdown():
+            try:
+                shutdown_results.append(channel.shutdown_write())
+            except BaseException as exc:
+                errors.append(exc)
+            finally:
+                shutdown_finished.set()
+
+        try:
+            with patch("server.socket_channel.write_all", side_effect=blocked_write):
+                sender = threading.Thread(target=send)
+                sender.start()
+                self.assertTrue(write_started.wait(timeout=1.0))
+
+                closer = threading.Thread(target=shutdown)
+                closer.start()
+                self.assertFalse(shutdown_finished.wait(timeout=0.05))
+
+                release_write.set()
+                sender.join(timeout=1.0)
+                closer.join(timeout=1.0)
+
+            self.assertFalse(sender.is_alive())
+            self.assertFalse(closer.is_alive())
+            self.assertEqual(errors, [])
+            self.assertEqual(send_results, [10])
+            self.assertEqual(shutdown_results, [True])
+            self.assertTrue(channel.write_eof)
+        finally:
+            release_write.set()
+            channel.close()
+            peer.close()
+
     def test_concurrent_writes_are_not_interleaved(self):
         payload_a = b"A" * 32768
         payload_b = b"B" * 32768
