@@ -294,6 +294,23 @@ class SocketFrameChannelTests(unittest.TestCase):
                 if thread.is_alive():
                     thread.join(timeout=1.0)
 
+    def test_drains_complete_buffered_frames_before_reporting_peer_eof(self):
+        channel, peer, _reader = make_channel()
+        try:
+            peer.sendall(b"\\x01A\\x02BC")
+            peer.shutdown(socket.SHUT_WR)
+
+            self.assertEqual(channel.receive_frame(), b"\\x01A")
+            self.assertFalse(channel.read_eof)
+            self.assertEqual(channel.receive_frame(), b"\\x02BC")
+            self.assertFalse(channel.read_eof)
+            self.assertIsNone(channel.receive_frame())
+            self.assertTrue(channel.read_eof)
+            self.assertIsNone(channel.receive_frame())
+        finally:
+            channel.close()
+            peer.close()
+
     def test_truncated_peer_eof_preserves_buffered_suffix_and_marks_eof(self):
         channel, peer, reader = make_channel()
         try:
