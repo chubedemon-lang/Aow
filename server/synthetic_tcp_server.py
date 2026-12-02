@@ -11,6 +11,7 @@ import math
 import socket
 import threading
 import time
+import weakref
 
 from server.frame_reader import CallbackFrameReader
 from server.runtime_safety import RuntimeSafetyError, validate_loopback_bind
@@ -24,10 +25,11 @@ _MAX_IO_CHUNK_BYTES = 1024 * 1024
 class SyntheticTcpServer:
     """Serve caller-defined framed messages on IPv4 loopback only.
 
-    reader_factory must create one exact CallbackFrameReader per accepted
-    connection. Its probe determines the complete frame bytes returned to
-    handler. The handler receives one frame and may return exact bytes to
-    write back, or None for no response.
+    reader_factory must create a fresh exact CallbackFrameReader per accepted
+    connection. Reusing a live reader is rejected to prevent cross-client
+    buffer contamination. Its probe determines the complete frame bytes
+    returned to handler. The handler receives one frame and may return exact
+    bytes to write back, or None for no response. Handlers may run concurrently.
 
     The server deliberately has no default framing, serializer, authentication
     or message dispatch. It is a local test harness for generic transport
@@ -100,6 +102,7 @@ class SyntheticTcpServer:
         self._accept_thread = None
         self._channels = set()
         self._workers = set()
+        self._used_readers = weakref.WeakSet()
         self._started = False
         self._stopping = False
 
@@ -193,10 +196,15 @@ class SyntheticTcpServer:
                 continue
 
             with self._lock:
-                if self._stopping or len(self._channels) >= self._max_clients:
+                if (
+                    self._stopping
+                    or len(self._channels) >= self._max_clients
+                    or reader in self._used_readers
+                ):
                     reject = True
                 else:
                     reject = False
+                    self._used_readers.add(reader)
                     worker = threading.Thread(
                         target=self._serve_connection,
                         args=(channel,),
