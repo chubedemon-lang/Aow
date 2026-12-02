@@ -55,9 +55,10 @@ reuse it as an AOW frame contract. The handler receives exactly the bytes
 returned by the supplied reader, including or excluding any header according
 to that reader's own probe.
 
-close() closes active channels and joins worker threads for a bounded
-interval. It returns False if a caller-provided handler is still running
-after the timeout; handlers must be bounded for deterministic shutdown.
+close() closes active channels and joins accept/worker threads for a bounded
+interval. It returns False if one remains alive after the timeout, including
+when a caller-provided reader factory or handler is blocked. Callbacks must be
+bounded for deterministic shutdown.
 
 ## Validation
 
@@ -67,6 +68,6 @@ python -m unittest discover -s tests -p 'test_synthetic_tcp_server.py' -v
 
 These tests cover loopback-only binding, ephemeral ports, fragmented and
 coalesced synthetic frames, clean peer half-close, active-client limits,
-invalid handler responses, and bounded shutdown. Passing them validates only
+reader isolation, invalid handler responses, and bounded shutdown. Passing them validates only
 this generic local harness. It does not enable the AOW transport adapter or
 change the deployment status in docs/DEPLOYMENT.md.
