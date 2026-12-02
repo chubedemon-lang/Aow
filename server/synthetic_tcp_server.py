@@ -170,6 +170,17 @@ class SyntheticTcpServer:
                     self._stop.set()
                 break
 
+            # Reject known-over-capacity clients before invoking caller code.
+            # The accept loop is the only path that adds channels, so this
+            # early check avoids needless reader construction for excess peers.
+            with self._lock:
+                reject_before_factory = (
+                    self._stopping or len(self._channels) >= self._max_clients
+                )
+            if reject_before_factory:
+                client.close()
+                continue
+
             channel = None
             try:
                 if not ipaddress.ip_address(peer[0]).is_loopback:
