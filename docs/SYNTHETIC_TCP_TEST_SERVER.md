@@ -11,9 +11,10 @@ serialization, handshake, authentication, message IDs, or gameplay semantics.
 - Port 0 asks the operating system for an ephemeral loopback port.
 - Non-loopback clients are rejected after accept as a second boundary check.
 - The active-client count is bounded.
-- Each connection receives a fresh caller-created CallbackFrameReader.
+- Each connection receives a fresh caller-created CallbackFrameReader; reusing
+  one reader across clients is rejected to prevent buffered-byte crossover.
 - The caller supplies the frame probe and handler; handler responses must be
-  exact immutable bytes or None.
+  exact immutable bytes or None. The handler may run concurrently across clients.
 - Payloads and peer addresses are not logged or persisted.
 - The harness has no TLS or authentication and must never be exposed through a
   LAN address, reverse proxy, tunnel, or public VPS.
