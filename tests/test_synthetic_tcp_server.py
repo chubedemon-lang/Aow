@@ -181,8 +181,8 @@ class SyntheticTcpServerTests(unittest.TestCase):
             second.settimeout(2.0)
             self.assertEqual(second.recv(1), b"")
 
-            first.sendall(b"\\x01a")
-            self.assertEqual(recv_exact(first, 2), b"\\x01a")
+            first.sendall(b"\x01a")
+            self.assertEqual(recv_exact(first, 2), b"\x01a")
             self.assertEqual(server.active_connections, 1)
         finally:
             if second is not None:
