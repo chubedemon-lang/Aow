@@ -240,9 +240,9 @@ class SyntheticTcpServer:
     def close(self, timeout_seconds=2.0):
         """Stop accepting, close active channels and boundedly join workers.
 
-        Returns False only when a caller-supplied handler is still running
-        after the join deadline. Handlers must be bounded if deterministic
-        shutdown is required.
+        Returns False when an accept/worker thread is still alive after the join
+        deadline, including while a caller-supplied factory or handler is
+        blocked. Callbacks must be bounded for deterministic shutdown.
         """
         if (
             type(timeout_seconds) is not float
@@ -277,7 +277,7 @@ class SyntheticTcpServer:
                 worker.join(max(0.0, deadline - time.monotonic()))
 
         threads = (() if accept_thread is None else (accept_thread,)) + workers
-        return all(thread is current or not thread.is_alive() for thread in threads)
+        return current not in threads and all(not thread.is_alive() for thread in threads)
 
     def __enter__(self):
         self.start()
