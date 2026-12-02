@@ -359,22 +359,20 @@ class SqliteMapPositionStoreTests(unittest.TestCase):
     def test_nested_mutation_failure_rolls_back_only_its_savepoint(self):
         self.store.create("p1")
         self.db.execute("CREATE TABLE caller_work (value INTEGER)")
-        self.db.execute(
-            """CREATE TRIGGER reject_map_receipt
-               BEFORE INSERT ON map_position_mutations
-               BEGIN
-                   SELECT RAISE(ABORT, 'synthetic receipt failure');
-               END"""
-        )
-        self.db.commit()
-
         self.db.execute("BEGIN")
         self.db.execute("INSERT INTO caller_work VALUES (7)")
-        with self.assertRaisesRegex(
-            sqlite3.IntegrityError, "synthetic receipt failure"
-        ):
+        self.db.set_authorizer(
+            lambda action, arg1, _arg2, _database, _trigger: (
+                sqlite3.SQLITE_DENY
+                if action == sqlite3.SQLITE_INSERT
+                and arg1 == "map_position_mutations"
+                else sqlite3.SQLITE_OK
+            )
+        )
+        with self.assertRaisesRegex(sqlite3.DatabaseError, "not authorized"):
             self.store.enter("p1", "failed-enter", 0, 4, 10, 20)
 
+        self.db.set_authorizer(None)
         self.assertTrue(self.db.in_transaction)
         self.assertEqual(self.store.get("p1"), MapPosition(revision=0))
         self.assertEqual(
