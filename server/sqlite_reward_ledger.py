@@ -40,12 +40,13 @@ class SqliteRewardLedger:
         tables = ("reward_balances", "reward_receipts", "quest_award_keys")
         placeholders = ",".join("?" for _ in tables)
         for catalog in ("sqlite_master", "sqlite_temp_master"):
-            rows = self.db.execute(
+            trigger = self.db.execute(
                 "SELECT name, tbl_name FROM " + catalog +
-                " WHERE type='trigger' AND tbl_name IN (" + placeholders + ")",
+                " WHERE type='trigger' AND tbl_name IN (" + placeholders + ") "
+                "LIMIT 1",
                 tables,
-            ).fetchall()
-            if rows:
+            ).fetchone()
+            if trigger is not None:
                 raise RewardConflict("unexpected reward ledger trigger")
 
     @staticmethod
