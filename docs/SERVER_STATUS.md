@@ -67,6 +67,6 @@ This GitHub repository is public. Never commit the original APK, proprietary ext
 
 ## Synthetic loopback TCP harness — 2026-12-03
 
-- Added a bounded IPv4-loopback-only TCP harness around the existing generic SocketFrameChannel. It uses a caller-supplied CallbackFrameReader and handler, supports an ephemeral loopback port, caps active clients, and provides bounded shutdown.
+- Added a bounded IPv4-loopback-only TCP harness around the existing generic SocketFrameChannel. It requires a fresh caller-created CallbackFrameReader per client (reader reuse is rejected), uses a caller-supplied handler, supports an ephemeral loopback port, caps active clients, and provides bounded shutdown.
 - The harness defines no AOW frame format, serializer, authentication, handshake, message IDs or gameplay semantics. Its tests use only synthetic bytes and local socket connections.
 - This does not enable the AOW transport adapter or change the localhost-only deployment restriction. See [SYNTHETIC_TCP_TEST_SERVER.md](SYNTHETIC_TCP_TEST_SERVER.md).
