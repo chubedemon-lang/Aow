@@ -114,6 +114,19 @@ class SqliteQuestInventoryAwardStore:
         if objects != [("table",)]:
             raise QuestInventoryAwardError("incompatible quest inventory award object")
 
+        # Award tables must not execute undeclared side effects during grants.
+        # Inspect both persistent and connection-local trigger catalogs.
+        for catalog in ("sqlite_master", "sqlite_temp_master"):
+            triggers = self.db.execute(
+                "SELECT name FROM " + catalog +
+                " WHERE type='trigger' AND tbl_name=?",
+                ("quest_inventory_awards",),
+            ).fetchall()
+            if triggers:
+                raise QuestInventoryAwardError(
+                    "unexpected quest inventory award trigger"
+                )
+
         rows = self.db.execute(
             "PRAGMA table_info(quest_inventory_awards)"
         ).fetchall()
