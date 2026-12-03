@@ -1264,5 +1264,27 @@ class SqliteSessionStoreTests(unittest.TestCase):
         self.assertFalse(self.db.in_transaction)
 
 
+    def test_constructor_validates_existing_store_without_waiting_for_writer(self):
+        writer = sqlite3.connect(self.path, timeout=0, isolation_level=None)
+        reader = sqlite3.connect(self.path, timeout=0, isolation_level=None)
+        self.addCleanup(writer.close)
+        self.addCleanup(reader.close)
+
+        token = self.store.issue(777)
+        writer.execute("BEGIN IMMEDIATE")
+        try:
+            # Initialized-store validation must stay read-only. A second
+            # connection holding SQLite's RESERVED lock must not block it.
+            store = SqliteSessionStore(
+                reader, ttl_seconds=60, clock=lambda: self.now
+            )
+            self.assertFalse(reader.in_transaction)
+        finally:
+            writer.rollback()
+
+        # Resolution takes a write reservation; verify it after the competing
+        # writer releases its lock rather than conflating it with construction.
+        self.assertEqual(store.resolve(token), 777)
+
 if __name__ == "__main__":
     unittest.main()
