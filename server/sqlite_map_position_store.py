@@ -104,6 +104,10 @@ class SqliteMapPositionStore:
             raise TypeError("sqlite connection required")
         if connection.in_transaction:
             raise ValueError("connection must not have an active transaction")
+        if connection.execute("PRAGMA query_only").fetchone() != (0,):
+            raise MapPositionStoreError(
+                "read-only connection cannot initialize map-position store"
+            )
         self.db = connection
         self.db.execute("PRAGMA busy_timeout = 10000")
         self.db.execute("PRAGMA foreign_keys = ON")
