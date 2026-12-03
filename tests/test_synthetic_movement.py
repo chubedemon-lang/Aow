@@ -78,6 +78,13 @@ class MovementTests(unittest.TestCase):
                 with self.assertRaisesRegex(MovementError, "invalid max_step"):
                     MovementState(2, Position(0, 0), speed)
 
+
+    def test_overflowing_coordinate_delta_is_rejected_without_mutation(self):
+        actor = MovementState(2, Position(-1e308, 0), 1e308)
+        with self.assertRaisesRegex(MovementError, "step exceeds local limit"):
+            actor.move(2, 0, Position(1e308, 0))
+        self.assertEqual((actor.position, actor.last_tick), (Position(-1e308, 0), -1))
+
     def test_close_revokes_movement(self):
         a = self.make_actor()
         a.close()
