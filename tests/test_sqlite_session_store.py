@@ -1286,5 +1286,25 @@ class SqliteSessionStoreTests(unittest.TestCase):
         # writer releases its lock rather than conflating it with construction.
         self.assertEqual(store.resolve(token), 777)
 
+
+    def test_constructor_reuses_existing_schema_on_query_only_connection(self):
+        token = self.store.issue(778)
+        reader = sqlite3.connect(
+            self.path, timeout=0, isolation_level=None
+        )
+        self.addCleanup(reader.close)
+        reader.execute("PRAGMA query_only = ON")
+
+        store = SqliteSessionStore(
+            reader, ttl_seconds=60, clock=lambda: self.now
+        )
+
+        self.assertFalse(reader.in_transaction)
+        self.assertEqual(reader.execute(
+            "SELECT account_id FROM durable_sessions"
+        ).fetchone(), (778,))
+        self.assertEqual(store.ttl_seconds, 60)
+        self.assertEqual(self.store.resolve(token), 778)
+
 if __name__ == "__main__":
     unittest.main()
