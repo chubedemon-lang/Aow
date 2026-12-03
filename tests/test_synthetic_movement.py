@@ -67,6 +67,17 @@ class MovementTests(unittest.TestCase):
             with self.assertRaises(MovementError):
                 MovementState(2, Position(0, 0), speed)
 
+    def test_unrepresentable_integer_coordinates_and_step_are_rejected(self):
+        huge = 10**1000
+        for x, y in ((huge, 0), (0, -huge)):
+            with self.subTest(coordinates=(x != 0, y != 0)):
+                with self.assertRaises(MovementError):
+                    Position(x, y)
+        for speed in (huge, -huge):
+            with self.subTest(speed_sign=speed > 0):
+                with self.assertRaisesRegex(MovementError, "invalid max_step"):
+                    MovementState(2, Position(0, 0), speed)
+
     def test_close_revokes_movement(self):
         a = self.make_actor()
         a.close()
