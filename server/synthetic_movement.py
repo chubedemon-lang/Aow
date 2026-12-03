@@ -13,14 +13,23 @@ class MovementError(ValueError):
     """Invalid or unauthorized local movement."""
 
 
+def _finite_number(value: object) -> bool:
+    """Accept exact built-in numeric values representable as finite floats."""
+    if type(value) not in (int, float):
+        return False
+    try:
+        return isfinite(float(value))
+    except (OverflowError, ValueError):
+        return False
+
+
 @dataclass(frozen=True)
 class Position:
     x: float
     y: float
 
     def __post_init__(self) -> None:
-        if any(type(v) not in (int, float) or not isfinite(v)
-               for v in (self.x, self.y)):
+        if not _finite_number(self.x) or not _finite_number(self.y):
             raise MovementError("position coordinates must be finite numbers")
 
 
@@ -32,7 +41,7 @@ class MovementState:
             raise MovementError("invalid map_id")
         if type(start) is not Position:
             raise MovementError("invalid start")
-        if type(max_step) not in (int, float) or not isfinite(max_step) or max_step <= 0:
+        if not _finite_number(max_step) or max_step <= 0:
             raise MovementError("invalid max_step")
         self.map_id = map_id
         self.position = start
