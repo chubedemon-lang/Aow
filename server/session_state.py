@@ -24,7 +24,9 @@ class Session:
     player_id: str | None = None
 
     def __post_init__(self):
-        if not isinstance(self.session_id, str) or not (1 <= len(self.session_id) <= 128):
+        # Require exact built-in strings so subclasses cannot run custom
+        # __len__ hooks during validation at this trust boundary.
+        if type(self.session_id) is not str or not (1 <= len(self.session_id) <= 128):
             raise ValueError("invalid session_id")
         if not isinstance(self.state, SessionState):
             raise TypeError("invalid initial state")
@@ -34,7 +36,7 @@ class Session:
     def authenticate(self, player_id: str):
         if self.state != SessionState.CONNECTED:
             raise SessionTransitionError("authentication requires connected state")
-        if not isinstance(player_id, str) or not (1 <= len(player_id) <= 128):
+        if type(player_id) is not str or not (1 <= len(player_id) <= 128):
             raise ValueError("invalid player_id")
         self.player_id = player_id
         self.state = SessionState.AUTHENTICATED
