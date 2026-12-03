@@ -1270,6 +1270,7 @@ class SqliteSessionStoreTests(unittest.TestCase):
         self.addCleanup(writer.close)
         self.addCleanup(reader.close)
 
+        token = self.store.issue(777)
         writer.execute("BEGIN IMMEDIATE")
         try:
             # Initialized-store validation must stay read-only. A second
@@ -1278,7 +1279,6 @@ class SqliteSessionStoreTests(unittest.TestCase):
                 reader, ttl_seconds=60, clock=lambda: self.now
             )
             self.assertFalse(reader.in_transaction)
-            token = self.store.issue(777)
             self.assertEqual(store.resolve(token), 777)
         finally:
             writer.rollback()
