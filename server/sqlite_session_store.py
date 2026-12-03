@@ -53,6 +53,10 @@ class SqliteSessionStore:
             # delayed by constructing another store instance.
             if self._validate_schema(create_missing_index=False):
                 return
+            if self.db.execute("PRAGMA query_only").fetchone() == (1,):
+                raise ValueError(
+                    "read-only connection cannot initialize incomplete session store"
+                )
         elif existing is not None:
             raise ValueError("incompatible durable session table")
 
