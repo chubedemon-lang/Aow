@@ -427,6 +427,37 @@ class SqliteMapPositionStoreTests(unittest.TestCase):
         ).fetchone()[0], 0)
 
 
+    def test_constructor_rejects_query_only_connection_before_side_effects(self):
+        self.store.create("hero")
+        connection = sqlite3.connect(
+            self.path, timeout=10, isolation_level=None
+        )
+        try:
+            connection.execute("PRAGMA query_only = ON")
+            with self.assertRaisesRegex(
+                MapPositionStoreError,
+                "read-only connection cannot initialize map-position store",
+            ):
+                SqliteMapPositionStore(connection)
+
+            self.assertFalse(connection.in_transaction)
+            self.assertEqual(
+                connection.execute("PRAGMA query_only").fetchone(), (1,)
+            )
+            self.assertEqual(
+                connection.execute(
+                    "SELECT character_id, map_id, x, y, revision "
+                    "FROM map_position_snapshots"
+                ).fetchall(),
+                [("hero", None, None, None, 0)],
+            )
+            self.assertIsNotNone(connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='index' "
+                "AND name='map_position_mutations_character'"
+            ).fetchone())
+        finally:
+            connection.close()
+
     def test_constructor_rejects_malformed_snapshot_schema_atomically(self):
         connection = sqlite3.connect(":memory:", isolation_level=None)
         try:
