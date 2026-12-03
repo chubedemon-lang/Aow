@@ -451,13 +451,10 @@ class SqliteMapPositionStoreTests(unittest.TestCase):
                 ).fetchall(),
                 [("hero", None, None, None, 0)],
             )
-            self.assertIsNone(connection.execute(
+            self.assertIsNotNone(connection.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='index' "
                 "AND name='map_position_mutations_character'"
-            ).fetchone() if not self.store.db.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='index' "
-                "AND name='map_position_mutations_character'"
-            ).fetchone() else None)
+            ).fetchone())
         finally:
             connection.close()
 
