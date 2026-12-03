@@ -4,6 +4,7 @@ import sqlite3
 import tempfile
 import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 
 from server.sessions import SessionError
 from server.sqlite_authorized_map_service import SqliteAuthorizedMapService
@@ -327,6 +328,65 @@ class SqliteAuthorizedMapServiceTests(unittest.TestCase):
                 "SELECT count(*) FROM map_position_mutations"
             ).fetchone()[0],
             1,
+        )
+
+
+
+    def test_capacity_admission_is_atomic_across_authorized_service_connections(self):
+        self.service.configure_map_capacity(19, 1)
+        self.service.create_position(self.owner_token, 101)
+        self.service.create_position(self.other_token, 202)
+
+        second_db = sqlite3.connect(
+            self.path, timeout=10, isolation_level=None, check_same_thread=False
+        )
+        self.addCleanup(second_db.close)
+        second_service = SqliteAuthorizedMapService(
+            second_db, ttl_seconds=30, clock=lambda: self.now[0]
+        )
+        second_token = second_service.sessions.issue(2)
+        barrier = threading.Barrier(2)
+
+        def enter(service, token, character_id, request_id, x):
+            barrier.wait(timeout=5)
+            try:
+                service.enter(token, character_id, request_id, 0, 19, x, 0)
+                return "accepted"
+            except MapCapacityExceeded:
+                return "full"
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            outcomes = list(pool.map(
+                lambda args: enter(*args),
+                (
+                    (self.service, self.owner_token, 101, "capacity-race-a", 1),
+                    (second_service, second_token, 202, "capacity-race-b", 2),
+                ),
+            ))
+
+        self.assertCountEqual(outcomes, ("accepted", "full"))
+        members = self.service.capacities.members(19)
+        self.assertEqual(len(members), 1)
+        winner = next(iter(members))
+        loser = "101" if winner == "202" else "202"
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM map_position_mutations "
+                "WHERE request_id IN (?, ?)",
+                ("capacity-race-a", "capacity-race-b"),
+            ).fetchone()[0],
+            1,
+        )
+        self.assertEqual(
+            self.db.execute(
+                "SELECT map_id FROM map_position_snapshots WHERE character_id=?",
+                (loser,),
+            ).fetchone(),
+            (None,),
+        )
+        self.assertEqual(
+            self.service.capacities.verify_integrity(),
+            {"members": 1, "configured_maps": 1},
         )
 
 
