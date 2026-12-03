@@ -256,5 +256,34 @@ class SyntheticTcpServerTests(unittest.TestCase):
             server.close(timeout_seconds=2.0)
 
 
+    def test_close_reports_blocked_reader_factory_and_can_be_retried(self):
+        entered = threading.Event()
+        release = threading.Event()
+
+        def blocked_factory():
+            entered.set()
+            release.wait()
+            return make_reader()
+
+        server = self.make_server(
+            lambda frame: frame,
+            reader_factory=blocked_factory,
+        )
+        client = None
+        try:
+            address = server.start()
+            client = socket.create_connection(address, timeout=2.0)
+            self.assertTrue(entered.wait(2.0))
+            self.assertFalse(server.close(timeout_seconds=0.2))
+            release.set()
+            self.assertTrue(server.close(timeout_seconds=2.0))
+            self.assertEqual(server.active_connections, 0)
+        finally:
+            release.set()
+            if client is not None:
+                client.close()
+            server.close(timeout_seconds=2.0)
+
+
 if __name__ == "__main__":
     unittest.main()
