@@ -3,6 +3,11 @@ import unittest
 from server.session_state import Session, SessionState, SessionTransitionError
 
 
+class HostileString(str):
+    def __len__(self):
+        raise AssertionError("custom string length hook must not run")
+
+
 class SessionTests(unittest.TestCase):
     def test_happy_path_and_reentry(self):
         s = Session("connection-1")
@@ -43,6 +48,17 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(s.state, SessionState.CONNECTED)
         with self.assertRaises(ValueError):
             Session("")
+
+    def test_string_subclasses_are_rejected_before_custom_length_hook(self):
+        hostile = HostileString("attacker-controlled")
+        with self.assertRaisesRegex(ValueError, "session_id"):
+            Session(hostile)
+
+        session = Session("valid-session")
+        with self.assertRaisesRegex(ValueError, "player_id"):
+            session.authenticate(hostile)
+        self.assertEqual(session.state, SessionState.CONNECTED)
+        self.assertIsNone(session.player_id)
 
     def test_invalid_initial_state_rejected(self):
         with self.assertRaises(ValueError):
