@@ -1279,9 +1279,12 @@ class SqliteSessionStoreTests(unittest.TestCase):
                 reader, ttl_seconds=60, clock=lambda: self.now
             )
             self.assertFalse(reader.in_transaction)
-            self.assertEqual(store.resolve(token), 777)
         finally:
             writer.rollback()
+
+        # Resolution takes a write reservation; verify it after the competing
+        # writer releases its lock rather than conflating it with construction.
+        self.assertEqual(store.resolve(token), 777)
 
 if __name__ == "__main__":
     unittest.main()
