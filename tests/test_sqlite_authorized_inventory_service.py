@@ -250,5 +250,61 @@ class SqliteAuthorizedInventoryServiceTests(unittest.TestCase):
         self.assertEqual(HostileConnection.execute_calls, 0)
 
 
+    def test_revocation_commit_wins_before_waiting_inventory_mutation(self):
+        self.service.create(self.owner_token, 101, max_stack=10)
+        revoke_db = sqlite3.connect(
+            self.path, timeout=10, isolation_level=None
+        )
+        self.addCleanup(revoke_db.close)
+        revoke_db.execute("BEGIN IMMEDIATE")
+        digest = __import__("hashlib").sha256(
+            self.owner_token.encode("ascii")
+        ).digest()
+        revoke_db.execute(
+            "DELETE FROM durable_sessions WHERE token_hash=?", (digest,)
+        )
+        self.assertEqual(revoke_db.execute("SELECT changes()").fetchone()[0], 1)
+
+        started = threading.Event()
+        finished = threading.Event()
+        outcome = {}
+
+        def mutate():
+            started.set()
+            try:
+                outcome["result"] = self.service.apply(
+                    self.owner_token, 101, "revocation-first", 0,
+                    [("potion", 1)]
+                )
+            except BaseException as exc:
+                outcome["error"] = exc
+            finally:
+                finished.set()
+
+        worker = threading.Thread(target=mutate)
+        worker.start()
+        self.assertTrue(started.wait(5))
+        try:
+            self.assertFalse(
+                finished.wait(0.2),
+                "inventory mutation must wait for the revocation writer",
+            )
+        finally:
+            revoke_db.commit()
+        worker.join(5)
+        self.assertFalse(worker.is_alive())
+        self.assertIsInstance(outcome.get("error"), SessionError)
+        self.assertNotIn("result", outcome)
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM inventory_mutations"
+            ).fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            self.service._inventory.get(101).items, ()
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
