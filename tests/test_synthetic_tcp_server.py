@@ -254,7 +254,7 @@ class SyntheticTcpServerTests(unittest.TestCase):
             second.settimeout(2.0)
             second.sendall(b"\x01a")
             self.assertEqual(recv_exact(second, 2), b"\x01A")
-            self.assertEqual(calls, [b"\\x01a"])
+            self.assertEqual(calls, [b"\x01a"])
             self.assertEqual(server.active_connections, 1)
         finally:
             if second is not None:
