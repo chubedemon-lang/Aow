@@ -289,7 +289,14 @@ class SqliteAuthorizedShopServiceTests(unittest.TestCase):
                     connection, ttl_seconds=30, clock=lambda: self.now[0]
                 )
                 connection.execute("BEGIN IMMEDIATE")
-                self.assertTrue(sessions.revoke(self.owner_token))
+                # Hold the same write reservation used by revoke() while
+                # deleting the digest, so the purchase must wait until commit.
+                digest = sessions._digest(self.owner_token)
+                deleted = connection.execute(
+                    "DELETE FROM durable_sessions WHERE token_hash = ?",
+                    (digest,),
+                )
+                self.assertEqual(deleted.rowcount, 1)
                 revoke_started.set()
                 if not release_revoke.wait(5):
                     raise TimeoutError("test did not release revocation")
