@@ -394,7 +394,7 @@ class SqliteAuthorizedShopServiceTests(unittest.TestCase):
             ).fetchone()[0],
             1,
         )
-        self.assertEqual(self.service._shop.verify_integrity()["purchase_count"], 1)
+        self.assertEqual(self.service._shop.verify_integrity()["purchases"], 1)
 
 
 if __name__ == "__main__":
