@@ -355,5 +355,47 @@ class SqliteAuthorizedShopServiceTests(unittest.TestCase):
             0,
         )
 
+
+    def test_committed_purchase_receipt_replays_after_database_reopen(self):
+        first = self.service.purchase(
+            self.owner_token, 101, "restart-buy", 0, 0, "potion-pack", 2
+        )
+        self.assertFalse(first.replayed)
+        self.assertEqual(first.player.currency, 76)
+        self.assertEqual(first.inventory.count("potion"), 2)
+
+        # Simulate process restart after the atomic purchase has committed.
+        self.db.close()
+        self.db = sqlite3.connect(
+            self.path, timeout=10, isolation_level=None, check_same_thread=False
+        )
+        self.addCleanup(self.db.close)
+        self.service = SqliteAuthorizedShopService(
+            self.db, self.offers, max_purchase_quantity=5,
+            ttl_seconds=30, clock=lambda: self.now[0],
+        )
+        self.players = SqlitePlayerStateStore(self.db)
+        self.inventory = SqliteInventoryStore(self.db)
+
+        replay = self.service.purchase(
+            self.owner_token, 101, "restart-buy", 0, 0, "potion-pack", 2
+        )
+        self.assertTrue(replay.replayed)
+        self.assertEqual(replay, ShopPurchase(
+            first.character_id, first.offer_id, first.quantity, first.total,
+            first.player, first.inventory, True,
+        ))
+        self.assertEqual(self.players.get("101").currency, 76)
+        self.assertEqual(self.inventory.get("101").count("potion"), 2)
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM shop_purchase_receipts WHERE request_id=?",
+                ("restart-buy",),
+            ).fetchone()[0],
+            1,
+        )
+        self.assertEqual(self.service._shop.verify_integrity()["purchases"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()
