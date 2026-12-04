@@ -53,7 +53,7 @@ class SyntheticTcpShutdownRegressionTests(unittest.TestCase):
             idle.settimeout(2.0)
             partial = socket.create_connection(address, timeout=2.0)
             partial.settimeout(2.0)
-            partial.sendall(b"\\x03x")
+            partial.sendall(b"\x03x")
 
             self.assertTrue(
                 _wait_until(lambda: server.active_connections == 2)
