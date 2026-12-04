@@ -302,7 +302,7 @@ class SqliteAuthorizedInventoryServiceTests(unittest.TestCase):
             0,
         )
         self.assertEqual(
-            self.service._inventory.get(101).items, ()
+            self.service._inventory.get("101").items, ()
         )
 
 
