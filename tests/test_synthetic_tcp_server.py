@@ -231,6 +231,38 @@ class SyntheticTcpServerTests(unittest.TestCase):
                 client.close()
             self.assertTrue(server.close())
 
+    def test_handler_failure_isolated_from_later_connections(self):
+        calls = []
+
+        def handler(frame):
+            if frame == b"\x01x":
+                raise RuntimeError("synthetic handler failure")
+            calls.append(frame)
+            return frame.upper()
+
+        server = self.make_server(handler, max_clients=2)
+        first = second = None
+        try:
+            address = server.start()
+            first = socket.create_connection(address, timeout=2.0)
+            first.settimeout(2.0)
+            first.sendall(b"\x01x")
+            self.assertEqual(first.recv(1), b"")
+            self.assertTrue(wait_until(lambda: server.active_connections == 0))
+
+            second = socket.create_connection(address, timeout=2.0)
+            second.settimeout(2.0)
+            second.sendall(b"\x01a")
+            self.assertEqual(recv_exact(second, 2), b"\x01A")
+            self.assertEqual(calls, [b"a"])
+            self.assertEqual(server.active_connections, 1)
+        finally:
+            if second is not None:
+                second.close()
+            if first is not None:
+                first.close()
+            self.assertTrue(server.close())
+
     def test_close_reports_blocked_handler_and_can_be_retried(self):
         entered = threading.Event()
         release = threading.Event()
