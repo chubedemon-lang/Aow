@@ -273,5 +273,87 @@ class SqliteAuthorizedShopServiceTests(unittest.TestCase):
         self.assertNotIn("durable_sessions", tables)
         self.assertNotIn("shop_purchase_receipts", tables)
 
+
+    def test_revocation_wins_before_atomic_purchase(self):
+        revoke_started = threading.Event()
+        release_revoke = threading.Event()
+        revoke_done = threading.Event()
+        outcome = {}
+
+        def revoke():
+            connection = sqlite3.connect(
+                self.path, timeout=10, isolation_level=None
+            )
+            try:
+                sessions = SqliteSessionStore(
+                    connection, ttl_seconds=30, clock=lambda: self.now[0]
+                )
+                connection.execute("BEGIN IMMEDIATE")
+                # Hold the same write reservation used by revoke() while
+                # deleting the digest, so the purchase must wait until commit.
+                digest = sessions._digest(self.owner_token)
+                deleted = connection.execute(
+                    "DELETE FROM durable_sessions WHERE token_hash = ?",
+                    (digest,),
+                )
+                self.assertEqual(deleted.rowcount, 1)
+                revoke_started.set()
+                if not release_revoke.wait(5):
+                    raise TimeoutError("test did not release revocation")
+                connection.commit()
+                outcome["revoked"] = True
+            except BaseException as exc:
+                if connection.in_transaction:
+                    connection.rollback()
+                outcome["revoke_error"] = exc
+            finally:
+                connection.close()
+                revoke_done.set()
+
+        revoke_thread = threading.Thread(target=revoke)
+        revoke_thread.start()
+        self.assertTrue(revoke_started.wait(5))
+
+        purchase_started = threading.Event()
+
+        def purchase():
+            purchase_started.set()
+            try:
+                outcome["purchase"] = self.service.purchase(
+                    self.owner_token, 101, "revoke-wins-shop-buy",
+                    0, 0, "potion-pack", 1,
+                )
+            except BaseException as exc:
+                outcome["purchase_error"] = exc
+
+        purchase_thread = threading.Thread(target=purchase)
+        purchase_thread.start()
+        self.assertTrue(purchase_started.wait(5))
+        try:
+            self.assertFalse(
+                revoke_done.wait(0.2),
+                "revocation transaction should remain held until released",
+            )
+        finally:
+            release_revoke.set()
+        revoke_thread.join(5)
+        purchase_thread.join(5)
+        self.assertFalse(revoke_thread.is_alive())
+        self.assertFalse(purchase_thread.is_alive())
+        self.assertNotIn("revoke_error", outcome)
+        self.assertNotIn("purchase", outcome)
+        self.assertIsInstance(outcome.get("purchase_error"), SessionError)
+        self.assertTrue(outcome["revoked"])
+        self.assertEqual(self.players.get("101").currency, 100)
+        self.assertEqual(self.inventory.get("101").items, ())
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM shop_purchase_receipts "
+                "WHERE request_id = ?",
+                ("revoke-wins-shop-buy",),
+            ).fetchone()[0],
+            0,
+        )
+
 if __name__ == "__main__":
     unittest.main()
