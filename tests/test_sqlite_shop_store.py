@@ -663,5 +663,40 @@ class SqliteShopStoreTests(unittest.TestCase):
         self.assertFalse(self.db.in_transaction)
 
 
+    def test_request_id_payload_conflict_survives_database_reopen(self):
+        self.shop.purchase("hero", "durable-conflict", 0, 0, "potion-pack", 1)
+        self.db.close()
+
+        reopened = sqlite3.connect(self.path, timeout=10, isolation_level=None)
+        self.addCleanup(reopened.close)
+        players = SqlitePlayerStateStore(reopened)
+        inventory = SqliteInventoryStore(reopened)
+        changed_catalog = {
+            "potion-pack": ShopOffer("potion-pack", "potion", 99),
+            "rare-token": ShopOffer("rare-token", "token", 40),
+        }
+        shop = SqliteShopStore(reopened, changed_catalog)
+
+        with self.assertRaises(ShopOperationConflict):
+            shop.purchase("hero", "durable-conflict", 0, 0, "potion-pack", 2)
+
+        self.assertEqual(players.get("hero").currency, 88)
+        self.assertEqual(players.get("hero").revision, 1)
+        self.assertEqual(inventory.get("hero").count("potion"), 1)
+        self.assertEqual(inventory.get("hero").revision, 1)
+        self.assertEqual(
+            reopened.execute("SELECT count(*) FROM shop_purchase_receipts").fetchone()[0],
+            1,
+        )
+
+        replay = shop.purchase(
+            "hero", "durable-conflict", 0, 0, "potion-pack", 1
+        )
+        self.assertTrue(replay.replayed)
+        self.assertEqual(replay.total, 12)
+        self.assertEqual(players.get("hero").currency, 88)
+        self.assertEqual(inventory.get("hero").count("potion"), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
