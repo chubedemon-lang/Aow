@@ -54,7 +54,7 @@ class CombatRevokedSessionReadRestartTests(unittest.TestCase):
                     {
                         "battles": 1,
                         "mutations": 1,
-                        "verified_transitions": 0,
+                        "verified_transitions": 1,
                         "anchored_battles": 1,
                         "unanchored_battles": 0,
                     },
