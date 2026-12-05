@@ -91,6 +91,21 @@ class QuestAwardConflictRestartTests(unittest.TestCase):
                     {"awards": 1, "linked_inventory_mutations": 1},
                 )
                 self.assertFalse(reopened.in_transaction)
+
+                # The audit is read-only and must also work when the caller
+                # explicitly marks the reopened connection query-only.
+                reopened.execute("PRAGMA query_only=ON")
+                self.assertEqual(
+                    restored_awards._awards.verify_integrity(),
+                    {"awards": 1, "linked_inventory_mutations": 1},
+                )
+                self.assertFalse(reopened.in_transaction)
+                self.assertEqual(
+                    reopened.execute(
+                        "SELECT count(*) FROM quest_inventory_awards"
+                    ).fetchone()[0],
+                    1,
+                )
             finally:
                 reopened.close()
 
