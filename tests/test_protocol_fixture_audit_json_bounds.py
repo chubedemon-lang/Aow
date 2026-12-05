@@ -53,7 +53,7 @@ class ProtocolFixtureAuditJsonBoundsTests(unittest.TestCase):
             _validate_json_nesting(document)
 
     def test_escaped_structural_characters_inside_strings_do_not_change_depth(self):
-        document = String.raw`{"value":"\" [ { ] } \\ text"}`;
+        document = r'{"value":"\" [ { ] } \\ text"}'
         json.loads(document)
         _validate_json_nesting(document)
 
