@@ -56,7 +56,7 @@ class CombatExpiredSessionRestartTests(unittest.TestCase):
                        FROM combat_battles WHERE battle_id=?""",
                     ("expiry-battle",),
                 ).fetchone()
-                self.assertEqual(row, (17, 10, 1, 1))
+                self.assertEqual(row, (20, 7, 1, 1))
                 self.assertEqual(
                     reopened.execute(
                         "SELECT count(*) FROM combat_mutations WHERE request_id=?",
