@@ -327,11 +327,24 @@ class SqliteAuthorizedCombatServiceTests(unittest.TestCase):
             service.get(self.owner_token, 101, "battle-1"),
             expected.snapshot,
         )
+        expected_audit = {
+            "battles": 1,
+            "mutations": 1,
+            "verified_transitions": 1,
+            "anchored_battles": 1,
+            "unanchored_battles": 0,
+        }
+        self.assertEqual(service.verify_integrity(), expected_audit)
+
         replay = service.attack(
             self.owner_token, 101, "battle-1", "turn-1", 0, 101
         )
         self.assertTrue(replay.replayed)
         self.assertEqual(replay.snapshot, expected.snapshot)
+        # Replaying a durable receipt after restart must not append a second
+        # mutation or break the anchored history.
+        self.assertEqual(service.verify_integrity(), expected_audit)
+        self.assertFalse(reopened.in_transaction)
 
     def test_concurrent_duplicate_action_commits_once(self):
         self.create_battle()
