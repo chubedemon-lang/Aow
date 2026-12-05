@@ -809,5 +809,61 @@ class SqliteAuthorizedCombatServiceTests(unittest.TestCase):
             },
         )
 
+
+    def test_failed_mutation_receipt_rolls_back_snapshot_and_survives_restart(self):
+        self.create_battle()
+        self.db.execute(
+            """CREATE TRIGGER fail_combat_receipt
+               BEFORE INSERT ON combat_mutations
+               BEGIN
+                   SELECT RAISE(ABORT, 'injected receipt write failure');
+               END"""
+        )
+
+        with self.assertRaisesRegex(
+            sqlite3.IntegrityError, "injected receipt write failure"
+        ):
+            self.service.attack(
+                self.owner_token, 101, "battle-1", "crash-window", 0, 101
+            )
+
+        # The battle UPDATE occurs before the receipt INSERT in attack().
+        # A failed receipt must therefore roll the earlier snapshot write back.
+        row = self.db.execute(
+            """SELECT first_hp, second_hp, next_actor, turn, revision, winner_id
+               FROM combat_battles WHERE battle_id=?""",
+            ("battle-1",),
+        ).fetchone()
+        self.assertEqual(row, (20, 10, 101, 0, 0, None))
+        self.assertEqual(
+            self.db.execute("SELECT count(*) FROM combat_mutations").fetchone()[0],
+            0,
+        )
+        self.assertFalse(self.db.in_transaction)
+
+        self.db.execute("DROP TRIGGER fail_combat_receipt")
+        self.db.close()
+        reopened = sqlite3.connect(
+            self.path, timeout=10, isolation_level=None
+        )
+        self.addCleanup(reopened.close)
+        service = SqliteAuthorizedCombatService(
+            reopened, ttl_seconds=30, clock=lambda: self.now[0]
+        )
+        snapshot = service.get(self.owner_token, 101, "battle-1")
+        self.assertEqual(snapshot.revision, 0)
+        self.assertEqual(snapshot.battle, self.battle())
+        self.assertEqual(
+            service.verify_integrity(),
+            {
+                "battles": 1,
+                "mutations": 0,
+                "verified_transitions": 0,
+                "anchored_battles": 1,
+                "unanchored_battles": 0,
+            },
+        )
+        self.assertFalse(reopened.in_transaction)
+
 if __name__ == "__main__":
     unittest.main()
