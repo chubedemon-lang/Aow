@@ -9,12 +9,30 @@ APK_SHA256 = "a" * 64
 
 class ProtocolFixtureAuditJsonBoundsTests(unittest.TestCase):
     def test_rejects_excessive_json_nesting_before_object_construction(self):
-        content = b"[" * 65 + b"0" + b"]" * 65
+        # Keep the document root a valid fixture object; place the over-deep
+        # value in an otherwise unsupported field so the pre-parser guard wins.
+        prefix = (
+            b'{"schema_version":1,"apk_sha256":"' + APK_SHA256.encode("ascii")
+            + b'","client_unchanged":true,'
+            b'"capture_kind":"authorized_local_runtime",'
+            b'"streams":{"server_to_client":["00000001"],'
+            b'"client_to_server":["00"]},"extra":'
+        )
+        content = prefix + b"[" * 65 + b"0" + b"]" * 65 + b"}"
         with self.assertRaisesRegex(FixtureAuditError, "nesting"):
             audit_fixture_bytes(content, expected_apk_sha256=APK_SHA256)
 
-    def test_rejects_excessive_json_token_count(self):
-        content = b"[" + (b"0," * 50_000) + b"0]"
+    def test_rejects_excessive_json_token_count_before_object_construction(self):
+        # Use a structurally valid fixture envelope with an oversized extra
+        # array. Token counting must reject it before schema validation/loads.
+        prefix = (
+            b'{"schema_version":1,"apk_sha256":"' + APK_SHA256.encode("ascii")
+            + b'","client_unchanged":true,'
+            b'"capture_kind":"authorized_local_runtime",'
+            b'"streams":{"server_to_client":["00000001"],'
+            b'"client_to_server":["00"]},"extra":['
+        )
+        content = prefix + (b"0," * 100_000) + b"0]}"
         with self.assertRaisesRegex(FixtureAuditError, "token count"):
             audit_fixture_bytes(content, expected_apk_sha256=APK_SHA256)
 
