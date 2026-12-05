@@ -32,9 +32,9 @@ class AuthorizedSyntheticVerticalSliceTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        path = os.path.join(self.temp.name, "vertical-slice.sqlite3")
+        self.path = os.path.join(self.temp.name, "vertical-slice.sqlite3")
         self.db = sqlite3.connect(
-            path, timeout=10, isolation_level=None, check_same_thread=False
+            self.path, timeout=10, isolation_level=None, check_same_thread=False
         )
         self.addCleanup(self.db.close)
         self.db.execute("PRAGMA foreign_keys = ON")
@@ -286,6 +286,74 @@ class AuthorizedSyntheticVerticalSliceTests(unittest.TestCase):
         self.assertEqual(
             self.db.execute(
                 "SELECT count(*) FROM combat_mutations"
+            ).fetchone()[0],
+            1,
+        )
+
+
+    def test_map_inventory_and_quest_state_survive_database_reopen(self):
+        bootstrap = self.characters.create_with_initial_state(
+            self.alice.token, "Alice", level=2, experience=17
+        )
+        character_id = bootstrap.character.character_id
+        self.maps.enter(
+            self.alice.token, character_id, "restart-enter", 0, 7, 10, -4
+        )
+        moved = self.maps.move(
+            self.alice.token, character_id, "restart-move", 1, 7, 12, -3
+        )
+        self.inventory.create(
+            self.alice.token, character_id, capacity=4, max_stack=10
+        )
+        self.inventory.apply(
+            self.alice.token, character_id, "restart-seed", 0, [("potion", 2)]
+        )
+        award = self.quest_awards.grant_once(
+            self.alice.token, character_id, "restart-quest-award",
+            1, 7, "gem", 1,
+        )
+        self.assertEqual(award.snapshot.count("gem"), 1)
+        self.assertEqual(award.snapshot.revision, 2)
+
+        self.db.close()
+        reopened = sqlite3.connect(
+            self.path, timeout=10, isolation_level=None, check_same_thread=False
+        )
+        self.addCleanup(reopened.close)
+        maps = SqliteAuthorizedMapService(
+            reopened, ttl_seconds=300, clock=lambda: self.now[0]
+        )
+        inventory = SqliteAuthorizedInventoryService(
+            reopened, ttl_seconds=300, clock=lambda: self.now[0]
+        )
+        quest_awards = SqliteAuthorizedQuestInventoryAwardService(
+            reopened, ttl_seconds=300, clock=lambda: self.now[0]
+        )
+        player_bootstrap = SqliteAuthorizedPlayerBootstrapService(
+            reopened, ttl_seconds=300, clock=lambda: self.now[0]
+        )
+
+        restored_position = maps.get_position(self.alice.token, character_id)
+        restored_inventory = inventory.get(self.alice.token, character_id)
+        replay = quest_awards.grant_once(
+            self.alice.token, character_id, "restart-quest-award",
+            1, 7, "gem", 1,
+        )
+        restored = player_bootstrap.get_snapshot(
+            self.alice.token, character_id
+        )
+
+        self.assertEqual(restored_position, moved.snapshot)
+        self.assertEqual(restored_inventory, award.snapshot)
+        self.assertTrue(replay.replayed)
+        self.assertFalse(replay.awarded)
+        self.assertEqual(replay.snapshot, award.snapshot)
+        self.assertEqual(restored.map_position, moved.snapshot)
+        self.assertEqual(restored.inventory, award.snapshot)
+        self.assertEqual(restored.character.character_id, character_id)
+        self.assertEqual(
+            reopened.execute(
+                "SELECT count(*) FROM quest_inventory_awards"
             ).fetchone()[0],
             1,
         )
