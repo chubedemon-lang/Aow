@@ -595,5 +595,50 @@ class SqliteShopStoreTests(unittest.TestCase):
         )
 
 
+    def test_inventory_grant_failure_rolls_back_prior_currency_debit(self):
+        self.db.execute(
+            """CREATE TRIGGER reject_inventory_grant
+               BEFORE INSERT ON inventory_items
+               BEGIN SELECT RAISE(ABORT, 'inventory grant unavailable'); END"""
+        )
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.shop.purchase("hero", "grant-failure", 0, 0, "potion-pack", 2)
+        self.assertEqual(self.players.get("hero").currency, 100)
+        self.assertEqual(self.players.get("hero").revision, 0)
+        self.assertEqual(self.inventory.get("hero").items, ())
+        self.assertEqual(self.inventory.get("hero").revision, 0)
+        for table in (
+            "player_state_mutations", "inventory_mutations",
+            "shop_purchase_receipts",
+        ):
+            self.assertEqual(
+                self.db.execute("SELECT count(*) FROM " + table).fetchone()[0],
+                0,
+            )
+        self.assertFalse(self.db.in_transaction)
+
+    def test_inventory_ledger_failure_rolls_back_grant_and_currency_debit(self):
+        self.db.execute(
+            """CREATE TRIGGER reject_inventory_ledger
+               BEFORE INSERT ON inventory_mutations
+               BEGIN SELECT RAISE(ABORT, 'inventory ledger unavailable'); END"""
+        )
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.shop.purchase("hero", "ledger-failure", 0, 0, "potion-pack", 2)
+        self.assertEqual(self.players.get("hero").currency, 100)
+        self.assertEqual(self.players.get("hero").revision, 0)
+        self.assertEqual(self.inventory.get("hero").items, ())
+        self.assertEqual(self.inventory.get("hero").revision, 0)
+        for table in (
+            "player_state_mutations", "inventory_mutations",
+            "shop_purchase_receipts",
+        ):
+            self.assertEqual(
+                self.db.execute("SELECT count(*) FROM " + table).fetchone()[0],
+                0,
+            )
+        self.assertFalse(self.db.in_transaction)
+
+
 if __name__ == "__main__":
     unittest.main()
