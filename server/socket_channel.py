@@ -16,6 +16,9 @@ from server.stream_reader import read_next_frame
 from server.stream_writer import write_all
 
 
+_MAX_IO_CHUNK_BYTES = 1024 * 1024
+
+
 class SocketChannelClosed(RuntimeError):
     """The local channel has been closed and cannot accept new operations."""
 
@@ -77,10 +80,16 @@ class SocketFrameChannel:
             raise ValueError(
                 "frame_timeout_seconds must be None or a finite positive float"
             )
-        if type(max_read_chunk_bytes) is not int or max_read_chunk_bytes <= 0:
-            raise ValueError("max_read_chunk_bytes must be a positive integer")
-        if type(max_write_bytes) is not int or max_write_bytes <= 0:
-            raise ValueError("max_write_bytes must be a positive integer")
+        if (
+            type(max_read_chunk_bytes) is not int
+            or not 1 <= max_read_chunk_bytes <= _MAX_IO_CHUNK_BYTES
+        ):
+            raise ValueError("max_read_chunk_bytes is outside the supported range")
+        if (
+            type(max_write_bytes) is not int
+            or not 1 <= max_write_bytes <= _MAX_IO_CHUNK_BYTES
+        ):
+            raise ValueError("max_write_bytes is outside the supported range")
 
         if sock.getsockopt(socket.SOL_SOCKET, socket.SO_TYPE) != socket.SOCK_STREAM:
             raise ValueError("sock must be a stream socket")
