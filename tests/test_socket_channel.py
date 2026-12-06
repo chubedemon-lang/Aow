@@ -12,7 +12,7 @@ from server.socket_channel import (
     SocketChannelWriteClosed,
     SocketFrameChannel,
 )
-from server.stream_writer import WritePayloadTooLarge
+from server.stream_writer import PartialWriteError, WritePayloadTooLarge
 
 
 def synthetic_probe(prefix):
@@ -455,6 +455,49 @@ class SocketFrameChannelTests(unittest.TestCase):
             # Depending on whether shutdown or close wins the recv race, the
             # blocked call observes clean EOF or the socket's close error.
             self.assertTrue(outcomes[0] is None or isinstance(outcomes[0], OSError))
+            self.assertTrue(channel.closed)
+        finally:
+            channel.close()
+            peer.close()
+            if thread.is_alive():
+                thread.join(timeout=1.0)
+
+    def test_close_interrupts_in_flight_blocked_write(self):
+        channel, peer, _reader = make_channel(
+            timeout=2.0, max_write_bytes=1024 * 1024
+        )
+        channel._socket.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+        send_started = threading.Event()
+        outcomes = []
+        original_write_all = __import__(
+            "server.socket_channel", fromlist=["write_all"]
+        ).write_all
+
+        def observe_write(send_callback, payload, *, max_bytes):
+            send_started.set()
+            return original_write_all(
+                send_callback, payload, max_bytes=max_bytes
+            )
+
+        def send():
+            try:
+                outcomes.append(channel.send_bytes(b"x" * (1024 * 1024)))
+            except BaseException as exc:
+                outcomes.append(exc)
+
+        thread = threading.Thread(target=send)
+        try:
+            with patch("server.socket_channel.write_all", side_effect=observe_write):
+                thread.start()
+                self.assertTrue(send_started.wait(timeout=1.0))
+                self.assertTrue(channel.close())
+                thread.join(timeout=1.0)
+
+            self.assertFalse(thread.is_alive())
+            self.assertEqual(len(outcomes), 1)
+            self.assertIsInstance(outcomes[0], PartialWriteError)
+            self.assertLessEqual(outcomes[0].bytes_written, 1024 * 1024)
+            self.assertEqual(outcomes[0].total_bytes, 1024 * 1024)
             self.assertTrue(channel.closed)
         finally:
             channel.close()
