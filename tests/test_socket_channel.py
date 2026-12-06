@@ -495,8 +495,10 @@ class SocketFrameChannelTests(unittest.TestCase):
             for kwargs in (
                 {"max_read_chunk_bytes": 0},
                 {"max_read_chunk_bytes": True},
+                {"max_read_chunk_bytes": 1024 * 1024 + 1},
                 {"max_write_bytes": 0},
                 {"max_write_bytes": True},
+                {"max_write_bytes": 1024 * 1024 + 1},
             ):
                 with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
                     SocketFrameChannel(local, reader, **kwargs)
