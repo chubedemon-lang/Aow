@@ -7,8 +7,41 @@ import socket
 import time
 import unittest
 
-from tests.test_synthetic_tcp_server import make_reader, recv_exact, wait_until
+from server.frame_reader import CallbackFrameReader
 from server.synthetic_tcp_server import SyntheticTcpServer
+
+
+def make_reader():
+    def probe(prefix):
+        if not prefix:
+            return None
+        return prefix[0] + 1
+
+    return CallbackFrameReader(
+        probe,
+        max_frame_bytes=64,
+        max_buffer_bytes=64,
+        max_probe_bytes=1,
+    )
+
+
+def recv_exact(sock, count):
+    result = bytearray()
+    while len(result) < count:
+        chunk = sock.recv(count - len(result))
+        if not chunk:
+            raise AssertionError("peer closed before expected bytes arrived")
+        result.extend(chunk)
+    return bytes(result)
+
+
+def wait_until(predicate, timeout=2.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.005)
+    return predicate()
 
 
 class SyntheticTcpReaderReuseRegressionTests(unittest.TestCase):
