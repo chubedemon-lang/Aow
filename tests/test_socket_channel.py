@@ -560,5 +560,34 @@ class SocketFrameChannelTests(unittest.TestCase):
             unconnected.close()
 
 
+    def test_rejected_oversized_limits_leave_socket_unowned_and_unchanged(self):
+        for kwargs in (
+            {"max_read_chunk_bytes": 1024 * 1024 + 1},
+            {"max_write_bytes": 1024 * 1024 + 1},
+        ):
+            with self.subTest(kwargs=kwargs):
+                local, peer = socket.socketpair()
+                reader = CallbackFrameReader(
+                    synthetic_probe,
+                    max_frame_bytes=8,
+                    max_buffer_bytes=8,
+                    max_probe_bytes=1,
+                )
+                try:
+                    self.assertIsNone(local.gettimeout())
+                    with self.assertRaises(ValueError):
+                        SocketFrameChannel(local, reader, **kwargs)
+
+                    # Rejected configuration must not transfer ownership or
+                    # mutate the caller's socket before validation succeeds.
+                    self.assertGreaterEqual(local.fileno(), 0)
+                    self.assertIsNone(local.gettimeout())
+                    self.assertEqual(local.send(b"x"), 1)
+                    self.assertEqual(peer.recv(1), b"x")
+                finally:
+                    local.close()
+                    peer.close()
+
+
 if __name__ == "__main__":
     unittest.main()
