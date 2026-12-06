@@ -317,5 +317,36 @@ class SyntheticTcpServerTests(unittest.TestCase):
             server.close(timeout_seconds=2.0)
 
 
+
+    def test_reader_factory_cannot_reuse_reader_after_prior_client_closes(self):
+        shared_reader = make_reader()
+        server = self.make_server(
+            lambda frame: frame,
+            reader_factory=lambda: shared_reader,
+            max_clients=1,
+        )
+        first = second = None
+        try:
+            address = server.start()
+            first = socket.create_connection(address, timeout=2.0)
+            first.settimeout(2.0)
+            first.sendall(b"\\x01a")
+            self.assertEqual(recv_exact(first, 2), b"\\x01a")
+            first.close()
+            first = None
+            self.assertTrue(wait_until(lambda: server.active_connections == 0))
+
+            second = socket.create_connection(address, timeout=2.0)
+            second.settimeout(2.0)
+            self.assertEqual(second.recv(1), b"")
+            self.assertTrue(wait_until(lambda: server.active_connections == 0))
+        finally:
+            if second is not None:
+                second.close()
+            if first is not None:
+                first.close()
+            self.assertTrue(server.close())
+
+
 if __name__ == "__main__":
     unittest.main()
