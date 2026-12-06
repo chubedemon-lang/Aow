@@ -505,6 +505,59 @@ class SocketFrameChannelTests(unittest.TestCase):
             if thread.is_alive():
                 thread.join(timeout=1.0)
 
+    def test_close_during_write_preserves_exact_partial_offset(self):
+        channel, peer, _reader = make_channel(max_write_bytes=64)
+        second_send_started = threading.Event()
+        release_second_send = threading.Event()
+        outcomes = []
+        original_write_all = __import__(
+            "server.socket_channel", fromlist=["write_all"]
+        ).write_all
+
+        def staged_write(send_callback, payload, *, max_bytes):
+            calls = 0
+
+            def staged_send(view):
+                nonlocal calls
+                if calls == 0:
+                    calls += 1
+                    return send_callback(view[:7])
+                second_send_started.set()
+                if not release_second_send.wait(timeout=2.0):
+                    raise AssertionError("test did not release the second send")
+                return send_callback(view)
+
+            return original_write_all(staged_send, payload, max_bytes=max_bytes)
+
+        def send():
+            try:
+                outcomes.append(channel.send_bytes(b"partial-write-payload"))
+            except BaseException as exc:
+                outcomes.append(exc)
+
+        thread = threading.Thread(target=send)
+        try:
+            with patch("server.socket_channel.write_all", side_effect=staged_write):
+                thread.start()
+                self.assertTrue(second_send_started.wait(timeout=1.0))
+                self.assertTrue(channel.close())
+                release_second_send.set()
+                thread.join(timeout=1.0)
+
+            self.assertFalse(thread.is_alive())
+            self.assertEqual(len(outcomes), 1)
+            self.assertIsInstance(outcomes[0], PartialWriteError)
+            self.assertEqual(outcomes[0].bytes_written, 7)
+            self.assertEqual(outcomes[0].total_bytes, len(b"partial-write-payload"))
+            self.assertEqual(recv_exact(peer, 7), b"partial")
+            self.assertTrue(channel.closed)
+        finally:
+            release_second_send.set()
+            channel.close()
+            peer.close()
+            if thread.is_alive():
+                thread.join(timeout=1.0)
+
     def test_context_manager_closes_owned_socket(self):
         channel, peer, _reader = make_channel()
         with channel as active:
