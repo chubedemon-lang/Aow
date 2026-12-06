@@ -87,6 +87,38 @@ class ProtocolFixtureAuditTests(unittest.TestCase):
         self.assertEqual(candidate["unclassified_stream_bytes"], 0)
         self.assertTrue(candidate["candidate_stream_fully_consumed"])
 
+    def test_directional_stream_digests_ignore_chunk_partitioning(self):
+        server_stream = frame(b"server-data")
+        client_stream = b"client-data"
+        fragmented = self.audit(
+            fixture_bytes(
+                [server_stream[:3], server_stream[3:]],
+                [client_stream[:2], client_stream[2:]],
+            )
+        )
+        coalesced = self.audit(fixture_bytes([server_stream], [client_stream]))
+
+        server_digest = hashlib.sha256(server_stream).hexdigest()
+        client_digest = hashlib.sha256(client_stream).hexdigest()
+        self.assertEqual(
+            fragmented["server_to_client"]["stream_sha256"], server_digest
+        )
+        self.assertEqual(
+            coalesced["server_to_client"]["stream_sha256"], server_digest
+        )
+        self.assertEqual(
+            fragmented["client_to_server"]["stream_sha256"], client_digest
+        )
+        self.assertEqual(
+            coalesced["client_to_server"]["stream_sha256"], client_digest
+        )
+        self.assertNotEqual(server_digest, client_digest)
+        serialized = json.dumps(fragmented)
+        self.assertNotIn(server_stream.hex(), serialized)
+        self.assertNotIn(client_stream.hex(), serialized)
+        self.assertFalse(fragmented["wire_contract_verified"])
+        self.assertFalse(fragmented["apk_compatible"])
+
     def test_client_to_server_stream_is_summarized_but_not_decoded(self):
         content = fixture_bytes([frame(b"ok")], [b"HTTP", b"tail"])
         result = self.audit(content)

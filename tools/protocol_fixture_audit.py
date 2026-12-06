@@ -807,6 +807,14 @@ def _summarize_client_candidate_io_alignment(
     }
 
 
+def _sha256_chunks(chunks):
+    """Hash a concatenated directional stream without materializing another copy."""
+    digest = hashlib.sha256()
+    for chunk in chunks:
+        digest.update(chunk)
+    return digest.hexdigest()
+
+
 def audit_fixture_bytes(
     content,
     *,
@@ -1053,9 +1061,13 @@ def audit_fixture_bytes(
         "server_to_client": {
             "chunk_count": len(server_chunks),
             "stream_bytes": server_bytes,
+            "stream_sha256": _sha256_chunks(server_chunks),
             "receive_candidate": candidate,
         },
-        "client_to_server": client_to_server_report,
+        "client_to_server": {
+            **client_to_server_report,
+            "stream_sha256": _sha256_chunks(client_chunks),
+        },
         "sender_symmetry_verified": False,
         "exchange_order": exchange_order,
         "receive_candidate_io_alignment": receive_candidate_io_alignment,
