@@ -52,6 +52,21 @@ class ProtocolFixtureAuditJsonBoundsTests(unittest.TestCase):
         with self.assertRaisesRegex(FixtureAuditError, "nesting"):
             _validate_json_nesting(document)
 
+
+    def test_rejects_duplicate_json_object_keys(self):
+        # Duplicate keys are ambiguous across JSON implementations. The
+        # fixture parser must reject them rather than silently keeping one.
+        content = (
+            b'{"schema_version":1,"schema_version":1,"apk_sha256":"'
+            + APK_SHA256.encode("ascii")
+            + b'","client_unchanged":true,'
+            b'"capture_kind":"authorized_local_runtime",'
+            b'"streams":{"server_to_client":["00000001"],'
+            b'"client_to_server":["00"]}}'
+        )
+        with self.assertRaisesRegex(FixtureAuditError, "duplicate JSON object key"):
+            audit_fixture_bytes(content, expected_apk_sha256=APK_SHA256)
+
     def test_escaped_structural_characters_inside_strings_do_not_change_depth(self):
         document = r'{"value":"\" [ { ] } \\ text"}'
         json.loads(document)
