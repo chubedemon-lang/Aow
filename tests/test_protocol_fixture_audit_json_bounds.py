@@ -1,4 +1,5 @@
 """Resource-bound regression tests for private fixture JSON parsing."""
+import json
 import unittest
 
 from tools.protocol_fixture_audit import (
@@ -52,7 +53,8 @@ class ProtocolFixtureAuditJsonBoundsTests(unittest.TestCase):
             _validate_json_nesting(document)
 
     def test_escaped_structural_characters_inside_strings_do_not_change_depth(self):
-        document = r'{"value":"\\\" [ { ] } \\\\ text"}'
+        document = r'{"value":"\" [ { ] } \\ text"}'
+        json.loads(document)
         _validate_json_nesting(document)
 
 
