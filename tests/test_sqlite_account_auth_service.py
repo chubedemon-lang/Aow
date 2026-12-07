@@ -7,7 +7,10 @@ from unittest.mock import patch
 from pathlib import Path
 
 from server.sessions import SessionError
-from server.sqlite_auth_rate_limiter import SqliteAuthRateLimiter
+from server.sqlite_auth_rate_limiter import (
+    AuthenticationRateLimited,
+    SqliteAuthRateLimiter,
+)
 from server.sqlite_account_auth_service import (
     AccountAuthError,
     AccountCredentialAlreadyExists,
@@ -424,6 +427,46 @@ class SqliteAccountAuthServiceTests(unittest.TestCase):
                 sqlite3.converters.pop("BLOB", None)
             else:
                 sqlite3.converters["BLOB"] = previous
+
+
+    def test_lockout_reached_during_password_kdf_blocks_session_issuance(self):
+        import hashlib
+
+        limiter = SqliteAuthRateLimiter(
+            self.db, b"r" * 32, max_attempts=3, window_seconds=60,
+            lockout_seconds=30, clock=lambda: self.now[0],
+        )
+        service = SqliteAccountAuthService(
+            self.db, iterations=100_000, ttl_seconds=30,
+            clock=lambda: self.now[0], rate_limiter=limiter,
+        )
+        service.enroll_password(1, PASSWORD)
+        original_kdf = hashlib.pbkdf2_hmac
+
+        def cross_lockout_during_kdf(*args, **kwargs):
+            # Simulate three concurrent failed requests completing while this
+            # successful request is still doing its expensive password KDF.
+            for _ in range(3):
+                limiter.record_failure("alice")
+            return original_kdf(*args, **kwargs)
+
+        with patch(
+            "server.sqlite_account_auth_service.hashlib.pbkdf2_hmac",
+            side_effect=cross_lockout_during_kdf,
+        ):
+            with self.assertRaises(AuthenticationRateLimited):
+                service.authenticate_and_issue_session("alice", PASSWORD)
+
+        self.assertEqual(
+            self.db.execute("SELECT count(*) FROM durable_sessions").fetchone()[0],
+            0,
+        )
+        row = self.db.execute(
+            "SELECT attempt_count, blocked_until FROM auth_attempt_limits"
+        ).fetchone()
+        self.assertEqual(row, (3, self.now[0] + 30))
+        self.assertFalse(self.db.in_transaction)
+
 
 
 if __name__ == "__main__":
