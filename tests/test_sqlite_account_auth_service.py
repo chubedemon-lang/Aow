@@ -383,5 +383,48 @@ class SqliteAccountAuthServiceTests(unittest.TestCase):
         )
 
 
+
+    def test_sqlite_blob_converter_subclasses_fail_closed_before_hooks(self):
+        class HostileBlob(bytes):
+            def __len__(self):
+                raise AssertionError("custom BLOB __len__ hook must not run")
+
+            def __bytes__(self):
+                raise AssertionError("custom BLOB __bytes__ hook must not run")
+
+        previous = sqlite3.converters.get("BLOB")
+        sqlite3.register_converter("BLOB", HostileBlob)
+        connection = sqlite3.connect(
+            ":memory:", isolation_level=None,
+            detect_types=sqlite3.PARSE_DECLTYPES,
+        )
+        try:
+            connection.execute("PRAGMA foreign_keys = ON")
+            connection.execute(
+                "CREATE TABLE accounts (id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE)"
+            )
+            connection.execute(
+                "INSERT INTO accounts(id, username) VALUES (1, 'alice')"
+            )
+            service = SqliteAccountAuthService(
+                connection, iterations=100_000, ttl_seconds=30,
+                clock=lambda: self.now[0],
+            )
+            service.enroll_password(1, PASSWORD)
+
+            with self.assertRaisesRegex(AccountAuthError, "invalid credentials"):
+                service.authenticate_and_issue_session("alice", PASSWORD)
+            self.assertEqual(
+                connection.execute("SELECT count(*) FROM durable_sessions").fetchone()[0],
+                0,
+            )
+        finally:
+            connection.close()
+            if previous is None:
+                sqlite3.converters.pop("BLOB", None)
+            else:
+                sqlite3.converters["BLOB"] = previous
+
+
 if __name__ == "__main__":
     unittest.main()
