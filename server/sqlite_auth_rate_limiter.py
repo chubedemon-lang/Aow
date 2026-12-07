@@ -341,38 +341,6 @@ class SqliteAuthRateLimiter:
             lambda: self.check_allowed_in_transaction(principal)
         )
 
-        """Reject an active lockout; expired buckets are removed atomically."""
-        digest = self._principal_digest(principal)
-
-        def operation():
-            # Sample time only after BEGIN IMMEDIATE has acquired the writer
-            # reservation. A caller waiting on SQLite must not evaluate an
-            # expired lockout using a stale pre-lock timestamp.
-            now = self._now()
-            state = self._load_state(digest, now)
-            if state is None:
-                return
-            started, attempts, blocked_until = state
-            if blocked_until is not None:
-                if now < blocked_until:
-                    raise AuthenticationRateLimited("authentication temporarily unavailable")
-                self.db.execute(
-                    "DELETE FROM auth_attempt_limits WHERE principal_digest = ?",
-                    (digest,),
-                )
-                return
-            if now >= started + self.window_seconds:
-                self.db.execute(
-                    "DELETE FROM auth_attempt_limits WHERE principal_digest = ?",
-                    (digest,),
-                )
-                return
-            # A threshold row without a lockout is inconsistent; fail closed.
-            if attempts >= self.max_attempts:
-                raise AuthenticationRateLimited("authentication temporarily unavailable")
-
-        self._transaction(operation)
-
     def record_failure_in_transaction(self, principal) -> int:
         """Record one failed attempt without committing the caller's transaction."""
         self._require_transaction()
