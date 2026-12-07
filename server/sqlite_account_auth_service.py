@@ -258,6 +258,8 @@ class SqliteAccountAuthService:
 
         self.db.execute("BEGIN IMMEDIATE")
         try:
+            if self.rate_limiter is not None:
+                self.rate_limiter.check_allowed_in_transaction(username)
             current = self._lookup_credential(username)
             if current != row:
                 raise AccountAuthError("invalid credentials")
