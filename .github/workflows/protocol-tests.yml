@@ -162,6 +162,11 @@ on:
       - 'tests/test_sqlite_authorized_player_state_service.py'
       - 'docs/AUTHORIZED_PLAYER_STATE_SERVICE.md'
       - 'docs/IL2CPP_PROTOCOL_IDENTIFIER_INVENTORY.md'
+      - 'tools/loginrequest_metadata_audit.py'
+      - 'tests/test_loginrequest_metadata_audit.py'
+      - 'tests/test_login_request_callsite_sequence.py'
+      - 'docs/LOGIN_REQUEST_METADATA_INVENTORY.md'
+      - 'docs/LOGIN_REQUEST_LINEAR_CALLSITE_EVIDENCE.md'
       - 'tools/il2cpp_default_value_evidence.py'
       - 'tests/test_il2cpp_default_value_evidence.py'
       - 'docs/IL2CPP_DEFAULT_VALUE_EVIDENCE.md'
@@ -213,6 +218,7 @@ jobs:
             tools/il2cpp_metadata_inventory.py \
             tools/il2cpp_type_inventory.py \
             tools/il2cpp_default_value_evidence.py \
+            tools/loginrequest_metadata_audit.py \
             tools/il2cpp_native_method_evidence.py \
             tools/il2cpp_network_callsite_evidence.py \
             tools/il2cpp_metadata_usage_evidence.py \
@@ -252,6 +258,10 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_il2cpp_network_callsite_evidence.py' -v
       - name: IL2CPP metadata usage evidence tests (synthetic tokens only)
         run: python -m unittest discover -s tests -p 'test_il2cpp_metadata_usage_evidence.py' -v
+      - name: LoginRequest metadata audit tests (synthetic metadata only)
+        run: python -m unittest discover -s tests -p 'test_loginrequest_metadata_audit.py' -v
+      - name: LoginRequest callsite sequence tests (synthetic evidence only)
+        run: python -m unittest discover -s tests -p 'test_login_request_callsite_sequence.py' -v
       - name: AOW primitive codec tests (synthetic vectors only)
         run: python -m unittest discover -s tests -p 'test_aow_primitive_codec.py' -v
       - name: Synthetic frame decoder tests (fabricated streams only)
