@@ -183,6 +183,9 @@ on:
       - 'tests/test_synthetic_map_occupancy_concurrency.py'
       - 'tests/test_synthetic_map_occupancy_prune.py'
       - 'docs/SYNTHETIC_MAP_OCCUPANCY.md'
+      - 'server/synthetic_tcp_server.py'
+      - 'tests/test_synthetic_tcp_server.py'
+      - 'docs/SYNTHETIC_TCP_TEST_SERVER.md'
       - '.github/workflows/protocol-tests.yml'
 jobs:
   unit:
