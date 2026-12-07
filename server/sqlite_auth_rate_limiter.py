@@ -309,6 +309,12 @@ class SqliteAuthRateLimiter:
         """
         self._require_transaction()
         digest = self._principal_digest(principal)
+        # A transaction may be DEFERRED. Reserve the writer lock before reading
+        # lockout state or sampling time so another connection cannot reach the
+        # threshold between this check and the caller's protected write.
+        self.db.execute(
+            "UPDATE auth_attempt_limits SET attempt_count = attempt_count WHERE 0"
+        )
         now = self._now()
         state = self._load_state(digest, now)
         if state is None:
