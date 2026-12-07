@@ -86,6 +86,7 @@ on:
       - 'tests/test_offline_evidence_validation.py'
       - 'tools/protocol_fixture_audit.py'
       - 'tests/test_protocol_fixture_audit.py'
+      - 'tests/test_protocol_fixture_interval_invariants.py'
       - 'tests/test_protocol_fixture_audit_schema4_hypotheses.py'
       - 'tests/test_protocol_fixture_json_guard_boundaries.py'
       - 'docs/LOCAL_STREAM_FIXTURE_AUDIT.md'
