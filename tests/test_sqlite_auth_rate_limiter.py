@@ -87,9 +87,13 @@ class SqliteAuthRateLimiterTests(unittest.TestCase):
         finally:
             self.db.set_trace_callback(None)
 
-        self.assertGreaterEqual(len(events), 2)
+        self.assertGreaterEqual(len(events), 3)
         self.assertEqual(events[0], "BEGIN IMMEDIATE")
-        self.assertEqual(events[1], "clock")
+        self.assertEqual(
+            events[1],
+            "UPDATE AUTH_ATTEMPT_LIMITS SET ATTEMPT_COUNT = ATTEMPT_COUNT WHERE 0",
+        )
+        self.assertEqual(events[2], "clock")
 
     def test_record_failure_in_deferred_transaction_waits_before_sampling_clock(self):
         blocker = sqlite3.connect(self.path, timeout=10, isolation_level=None)
