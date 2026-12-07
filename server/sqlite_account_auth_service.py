@@ -237,9 +237,12 @@ class SqliteAccountAuthService:
         if (type(account_id) is not int or not 1 <= account_id <= 2**63 - 1
                 or type(iterations) is not int
                 or not _MIN_ITERATIONS <= iterations <= _MAX_ITERATIONS
-                or not isinstance(salt, (bytes, bytearray, memoryview))
+                # sqlite3 converters can return bytes subclasses. Treat database
+                # BLOBs as untrusted and reject subclasses before len()/bytes()
+                # can dispatch caller-defined hooks.
+                or type(salt) is not bytes
                 or len(salt) != 16
-                or not isinstance(stored_digest, (bytes, bytearray, memoryview))
+                or type(stored_digest) is not bytes
                 or len(stored_digest) != 32):
             self._burn_dummy_kdf(password_bytes)
             self._record_auth_failure(username)
