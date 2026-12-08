@@ -439,5 +439,46 @@ class EvidenceRegistryTests(unittest.TestCase):
             )
 
 
+    def test_registry_capacity_is_enforced_under_concurrent_additions(self):
+        registry = EvidenceRegistry()
+        barrier = threading.Barrier(3)
+        outcomes = []
+        outcome_lock = threading.Lock()
+
+        def add_record(topic):
+            record = Evidence(
+                topic, self.sha, topic + " observation", "synthetic_test"
+            )
+            barrier.wait(timeout=2)
+            try:
+                registry.add(record)
+                outcome = (topic, "accepted")
+            except EvidenceError:
+                outcome = (topic, "rejected")
+            with outcome_lock:
+                outcomes.append(outcome)
+
+        with patch("server.protocol_evidence_registry.MAX_EVIDENCE_RECORDS", 1):
+            workers = [
+                threading.Thread(target=add_record, args=(topic,))
+                for topic in ("transport", "framing")
+            ]
+            for worker in workers:
+                worker.start()
+            barrier.wait(timeout=2)
+            for worker in workers:
+                worker.join(timeout=2)
+
+            self.assertTrue(all(not worker.is_alive() for worker in workers))
+            self.assertEqual(
+                sorted(result for _, result in outcomes),
+                ["accepted", "rejected"],
+            )
+            summary = registry.summary()
+            self.assertEqual(
+                sum(item["observations"] for item in summary.values()), 1
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
