@@ -97,6 +97,13 @@ def evaluate_evidence(
         raise EvidenceError(
             "approved_evidence_digests must be a built-in list, tuple, or frozenset"
         )
+    # Reject an oversized built-in collection before allocating a second
+    # reference array; retain the detached-snapshot check as a defensive bound.
+    if len(approved_evidence_digests) > MAX_APPROVED_EVIDENCE_DIGESTS:
+        raise EvidenceError(
+            "approved_evidence_digests must contain at most "
+            f"{MAX_APPROVED_EVIDENCE_DIGESTS} entries"
+        )
     approval_snapshot = tuple(approved_evidence_digests)
     if len(approval_snapshot) > MAX_APPROVED_EVIDENCE_DIGESTS:
         raise EvidenceError(
