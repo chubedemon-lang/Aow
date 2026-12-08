@@ -480,5 +480,43 @@ class EvidenceRegistryTests(unittest.TestCase):
             )
 
 
+    def test_concurrent_duplicate_add_accepts_exactly_one_record(self):
+        registry = EvidenceRegistry()
+        record = Evidence(
+            "transport", self.sha, "same concurrent observation", "synthetic_test"
+        )
+        barrier = threading.Barrier(3)
+        outcomes = []
+        outcome_lock = threading.Lock()
+
+        def add_same_record():
+            barrier.wait(timeout=2)
+            try:
+                registry.add(record)
+                outcome = "accepted"
+            except EvidenceError as exc:
+                self.assertEqual(str(exc), "duplicate evidence")
+                outcome = "rejected"
+            with outcome_lock:
+                outcomes.append(outcome)
+
+        workers = [
+            threading.Thread(target=add_same_record)
+            for _ in range(2)
+        ]
+        for worker in workers:
+            worker.start()
+        barrier.wait(timeout=2)
+        for worker in workers:
+            worker.join(timeout=2)
+
+        self.assertTrue(all(not worker.is_alive() for worker in workers))
+        self.assertEqual(sorted(outcomes), ["accepted", "rejected"])
+        summary = registry.summary()
+        self.assertEqual(
+            sum(item["observations"] for item in summary.values()), 1
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
