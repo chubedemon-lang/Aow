@@ -518,5 +518,22 @@ class EvidenceRegistryTests(unittest.TestCase):
         )
 
 
+    def test_summary_fails_closed_when_registry_exceeds_current_capacity(self):
+        registry = EvidenceRegistry()
+        registry.add(Evidence(
+            "transport", self.sha, "first observation", "synthetic_test"
+        ))
+        registry.add(Evidence(
+            "framing", self.sha, "second observation", "synthetic_test"
+        ))
+
+        # Simulate an inconsistent/legacy in-memory state after the configured
+        # capacity is lowered. Read paths must fail closed rather than summarize
+        # a registry that violates the active resource bound.
+        with patch("server.protocol_evidence_registry.MAX_EVIDENCE_RECORDS", 1):
+            with self.assertRaisesRegex(EvidenceError, "more than 1 records"):
+                registry.summary()
+
+
 if __name__ == "__main__":
     unittest.main()
