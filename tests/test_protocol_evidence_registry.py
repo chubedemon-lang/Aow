@@ -1,5 +1,6 @@
 import threading
 import unittest
+from unittest.mock import patch
 
 from server.protocol_evidence_registry import (
     Evidence, EvidenceError, EvidenceRegistry, snapshot_evidence_records,
@@ -414,6 +415,28 @@ class EvidenceRegistryTests(unittest.TestCase):
 
         with self.assertRaisesRegex(EvidenceError, "invalid evidence record"):
             registry.summary()
+
+
+    def test_registry_capacity_limit_is_enforced_atomically(self):
+        registry = EvidenceRegistry()
+        with patch("server.protocol_evidence_registry.MAX_EVIDENCE_RECORDS", 1):
+            first = Evidence(
+                "transport", self.sha, "first observation", "synthetic_test"
+            )
+            second = Evidence(
+                "framing", self.sha, "second observation", "synthetic_test"
+            )
+            registry.add(first)
+            with self.assertRaisesRegex(EvidenceError, "at most 1 records"):
+                registry.add(second)
+
+            summary = registry.summary()
+            self.assertEqual(
+                summary["transport"], {"observations": 1, "verified": 0}
+            )
+            self.assertEqual(
+                summary["framing"], {"observations": 0, "verified": 0}
+            )
 
 
 if __name__ == "__main__":
