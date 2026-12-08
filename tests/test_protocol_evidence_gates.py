@@ -106,9 +106,13 @@ class EvidenceGateTests(unittest.TestCase):
             evaluate_evidence(records)
 
     def test_rejects_oversized_approval_allowlist_before_digest_validation(self):
+        oversized_unique_digests = frozenset(
+            f"not-a-digest-{index}" for index in range(4097)
+        )
         for digests in (
             ["not-a-digest"] * 4097,
             ("not-a-digest",) * 4097,
+            oversized_unique_digests,
         ):
             with self.subTest(collection=type(digests).__name__):
                 with self.assertRaisesRegex(EvidenceError, "at most 4096"):
