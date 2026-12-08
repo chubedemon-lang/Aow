@@ -248,6 +248,14 @@ def snapshot_evidence_records(records):
     """
     if type(records) not in (list, tuple):
         raise EvidenceError("records must be a built-in list or tuple")
+    # Check the already-materialized built-in collection before copying it.
+    # This avoids doubling the reference array for obviously oversized input;
+    # re-check the detached snapshot to remain safe if a caller mutates a list
+    # between the preliminary bound check and tuple construction.
+    if len(records) > MAX_EVIDENCE_RECORDS:
+        raise EvidenceError(
+            f"records must contain at most {MAX_EVIDENCE_RECORDS} entries"
+        )
     record_snapshot = tuple(records)
     if len(record_snapshot) > MAX_EVIDENCE_RECORDS:
         raise EvidenceError(
