@@ -1,12 +1,19 @@
 import threading
 import unittest
 
-from server.protocol_evidence_registry import Evidence, EvidenceError, EvidenceRegistry
+from server.protocol_evidence_registry import (
+    Evidence, EvidenceError, EvidenceRegistry, snapshot_evidence_records,
+)
 
 
 class EvidenceRegistryTests(unittest.TestCase):
     def setUp(self):
         self.sha = EvidenceRegistry.digest(b"offline fixture")
+
+    def test_snapshot_rejects_oversized_collection(self):
+        records = [None] * 4097
+        with self.assertRaisesRegex(EvidenceError, "at most 4096"):
+            snapshot_evidence_records(records)
 
     def test_digest(self):
         self.assertEqual(len(self.sha), 64)
