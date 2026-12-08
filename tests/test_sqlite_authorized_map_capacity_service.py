@@ -38,6 +38,24 @@ class SqliteAuthorizedMapCapacityServiceTests(unittest.TestCase):
         self.service.create_position(self.owner_token, 101)
         self.service.create_position(self.other_token, 202)
 
+    def test_connection_subclasses_are_rejected_before_schema_access(self):
+        class DerivedConnection(sqlite3.Connection):
+            pass
+
+        connection = sqlite3.connect(
+            ":memory:", isolation_level=None, factory=DerivedConnection
+        )
+        self.addCleanup(connection.close)
+        with self.assertRaisesRegex(TypeError, "sqlite connection required"):
+            SqliteAuthorizedMapService(connection)
+
+        tables = {
+            row[0] for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            )
+        }
+        self.assertFalse(tables)
+
     def test_capacity_rejection_rolls_back_position_and_receipt(self):
         entered = self.service.enter(
             self.owner_token, 101, "first-enter", 0, 7, 1, 2
