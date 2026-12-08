@@ -106,9 +106,13 @@ class EvidenceGateTests(unittest.TestCase):
             evaluate_evidence(records)
 
     def test_rejects_oversized_approval_allowlist_before_digest_validation(self):
-        digests = ["not-a-digest"] * 4097
-        with self.assertRaisesRegex(EvidenceError, "at most 4096"):
-            evaluate_evidence([], approved_evidence_digests=digests)
+        for digests in (
+            ["not-a-digest"] * 4097,
+            ("not-a-digest",) * 4097,
+        ):
+            with self.subTest(collection=type(digests).__name__):
+                with self.assertRaisesRegex(EvidenceError, "at most 4096"):
+                    evaluate_evidence([], approved_evidence_digests=digests)
 
     def test_input_order_does_not_change_results(self):
         items = [evidence("handshake"), evidence("transport"),
