@@ -89,5 +89,34 @@ class SessionTests(unittest.TestCase):
             s.leave_world()
 
 
+    def test_player_id_cannot_be_reassigned_outside_authenticate(self):
+        s = Session("s")
+        s.authenticate("p")
+        with self.assertRaisesRegex(AttributeError, "player_id"):
+            s.player_id = "other"
+        self.assertEqual(s.player_id, "p")
+        self.assertEqual(s.state, SessionState.AUTHENTICATED)
+
+    def test_state_cannot_skip_lifecycle_transitions(self):
+        s = Session("s")
+        with self.assertRaisesRegex(AttributeError, "state"):
+            s.state = SessionState.IN_WORLD
+        self.assertEqual(s.state, SessionState.CONNECTED)
+        s.authenticate("p")
+        s.enter_world()
+        with self.assertRaisesRegex(AttributeError, "state"):
+            s.state = SessionState.CLOSED
+        self.assertEqual(s.state, SessionState.IN_WORLD)
+
+    def test_close_clears_identity_and_is_terminal(self):
+        s = Session("s")
+        s.authenticate("p")
+        s.close()
+        self.assertIsNone(s.player_id)
+        self.assertEqual(s.state, SessionState.CLOSED)
+        with self.assertRaisesRegex(AttributeError, "player_id"):
+            s.player_id = "replacement"
+
+
 if __name__ == "__main__":
     unittest.main()
