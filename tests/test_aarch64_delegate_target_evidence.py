@@ -195,15 +195,21 @@ class DelegateTargetEvidenceTests(unittest.TestCase):
         )
 
     def test_shifted_register_address_overflow_drops_pointer_state(self):
+        start = 0xFFFFFFFFFFFFF000
+        constructor = start - 0x1000
         code = words(
-            adr(8, self.start, 0xFFFFFFFFFFFFFFF0),
+            adr(8, start, 0xFFFFFFFFFFFFFFF0),
             mov_x(9, 31),
             add_x(9, 9, 4),
             add_x_register(10, 8, 9, 3),
             mov_x(2, 10),
-            bl(self.start + 20, self.constructor),
+            bl(start + 20, constructor),
         )
-        result = self.analyze(code)
+        result = self.analyze(
+            code,
+            targets={constructor: [self.constructor_label]},
+            start_va=start,
+        )
         self.assertEqual(
             result[0]["candidate_method_pointer_arguments"]["x2"],
             {"resolution": "unknown"},
