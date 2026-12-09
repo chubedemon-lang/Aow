@@ -23,6 +23,13 @@ class Session:
     state: SessionState = SessionState.CONNECTED
     player_id: str | None = None
 
+    def __setattr__(self, name, value):
+        # The registry indexes ownership by session_id. Allowing callers to
+        # mutate it after construction would orphan the existing registry key.
+        if name == "session_id" and "session_id" in self.__dict__:
+            raise AttributeError("session_id is immutable")
+        object.__setattr__(self, name, value)
+
     def __post_init__(self):
         # Require exact built-in strings so subclasses cannot run custom
         # __len__ hooks during validation at this trust boundary.
