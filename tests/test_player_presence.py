@@ -91,6 +91,28 @@ class PresenceTests(unittest.TestCase):
         with self.assertRaises(PresenceError):
             self.registry.release(self.s)
 
+    def test_release_after_close_clears_in_map_presence(self):
+        self.registry.bind(self.s)
+        self.s.enter_world()
+        self.registry.enter_map(self.s, "synthetic-map")
+        self.s.close()
+
+        self.registry.release(self.s)
+
+        self.assertIsNone(self.registry.get("p1"))
+        with self.assertRaises(PresenceError):
+            self.registry.release(self.s)
+
+    def test_session_with_copied_ids_cannot_release_presence(self):
+        self.registry.bind(self.s)
+        impostor = Session("s1")
+        impostor.authenticate("p1")
+
+        with self.assertRaises(PresenceError):
+            self.registry.release(impostor)
+
+        self.assertEqual(self.registry.get("p1").session_id, "s1")
+
 
 if __name__ == "__main__":
     unittest.main()
