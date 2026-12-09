@@ -1,6 +1,7 @@
 """Synthetic session lifecycle tests; not an APK integration test."""
 import unittest
 from server.session_state import Session, SessionState, SessionTransitionError
+from server.player_presence import PresenceRegistry, PresenceError
 
 
 class HostileString(str):
@@ -20,6 +21,19 @@ class SessionTests(unittest.TestCase):
         s.close()
         self.assertEqual(s.state, SessionState.CLOSED)
         self.assertIsNone(s.player_id)
+
+    def test_session_id_is_immutable_after_registry_bind(self):
+        registry = PresenceRegistry()
+        session = Session("stable-id")
+        session.authenticate("player-1")
+        registry.bind(session)
+
+        with self.assertRaisesRegex(AttributeError, "immutable"):
+            session.session_id = "replacement-id"
+
+        self.assertEqual(registry.get("player-1").session_id, "stable-id")
+        registry.release(session)
+        self.assertIsNone(registry.get("player-1"))
 
     def test_world_requires_login(self):
         with self.assertRaises(SessionTransitionError):
