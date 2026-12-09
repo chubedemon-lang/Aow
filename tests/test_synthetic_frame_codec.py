@@ -81,6 +81,28 @@ class SyntheticFrameTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     SyntheticFrameDecoder(limit)
 
+    def test_chunk_limit_failure_clears_partial_buffer_and_recovers(self):
+        decoder = SyntheticFrameDecoder(max_chunk_bytes=4)
+        decoder.feed(b"\x00")
+        self.assertEqual(decoder.buffered_bytes, 1)
+
+        with self.assertRaises(FrameError):
+            decoder.feed(b"12345")
+
+        self.assertEqual(decoder.buffered_bytes, 0)
+        self.assertEqual(decoder.feed(encode_synthetic_frame(b"ok")), [b"ok"])
+
+    def test_invalid_header_after_partial_body_clears_buffer_and_recovers(self):
+        decoder = SyntheticFrameDecoder(max_payload=4)
+        decoder.feed(b"\x00\x02x")
+        self.assertEqual(decoder.buffered_bytes, 3)
+
+        with self.assertRaises(FrameError):
+            decoder.feed(b"y\x00\x05")
+
+        self.assertEqual(decoder.buffered_bytes, 0)
+        self.assertEqual(decoder.feed(encode_synthetic_frame(b"z")), [b"z"])
+
 
 if __name__ == "__main__":
     unittest.main()
