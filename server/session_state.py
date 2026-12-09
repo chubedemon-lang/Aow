@@ -24,15 +24,14 @@ class Session:
     player_id: str | None = None
 
     def __setattr__(self, name, value):
-        # The registry indexes ownership by session_id. Allowing callers to
-        # mutate it after construction would orphan the existing registry key.
-        if name == "session_id" and "session_id" in self.__dict__:
-            raise AttributeError("session_id is immutable")
+        # Ownership and lifecycle fields may only change through the methods
+        # below. Dataclass initialization remains possible because each field
+        # is absent from __dict__ on its first assignment.
+        if name in {"session_id", "state", "player_id"} and name in self.__dict__:
+            raise AttributeError(f"{name} is immutable outside lifecycle methods")
         object.__setattr__(self, name, value)
 
     def __post_init__(self):
-        # Require exact built-in strings so subclasses cannot run custom
-        # __len__ hooks during validation at this trust boundary.
         if type(self.session_id) is not str or not (1 <= len(self.session_id) <= 128):
             raise ValueError("invalid session_id")
         if not isinstance(self.state, SessionState):
@@ -45,19 +44,19 @@ class Session:
             raise SessionTransitionError("authentication requires connected state")
         if type(player_id) is not str or not (1 <= len(player_id) <= 128):
             raise ValueError("invalid player_id")
-        self.player_id = player_id
-        self.state = SessionState.AUTHENTICATED
+        object.__setattr__(self, "player_id", player_id)
+        object.__setattr__(self, "state", SessionState.AUTHENTICATED)
 
     def enter_world(self):
         if self.state != SessionState.AUTHENTICATED or self.player_id is None:
             raise SessionTransitionError("world entry requires authentication")
-        self.state = SessionState.IN_WORLD
+        object.__setattr__(self, "state", SessionState.IN_WORLD)
 
     def leave_world(self):
         if self.state != SessionState.IN_WORLD:
             raise SessionTransitionError("not in world")
-        self.state = SessionState.AUTHENTICATED
+        object.__setattr__(self, "state", SessionState.AUTHENTICATED)
 
     def close(self):
-        self.player_id = None
-        self.state = SessionState.CLOSED
+        object.__setattr__(self, "player_id", None)
+        object.__setattr__(self, "state", SessionState.CLOSED)
