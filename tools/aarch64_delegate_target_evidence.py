@@ -71,6 +71,18 @@ def _decode_add_x_immediate(word):
     return destination, source, immediate
 
 
+def _decode_add_x_register(word):
+    """Decode ADD Xd, Xn, Xm, LSL #shift (without flag updates)."""
+    if (word & 0xFFE0C000) != 0x8B000000:
+        return None
+    destination = word & 0x1F
+    source = (word >> 5) & 0x1F
+    index = (word >> 16) & 0x1F
+    if destination == 31 or source == 31 or index == 31:
+        return None
+    return destination, source, index, (word >> 10) & 0x3F
+
+
 def _decode_ldr_x_unsigned(word):
     if (word & 0xFFC00000) != 0xF9400000:
         return None
@@ -309,6 +321,21 @@ def summarize_delegate_method_pointer_arguments(
                 destination, source, immediate = add
                 if source in registers:
                     registers[destination] = (registers[source] + immediate) & _MASK64
+                else:
+                    registers.pop(destination, None)
+                continue
+
+            add_register = _decode_add_x_register(word)
+            if add_register is not None:
+                destination, source, index, shift = add_register
+                base_value = registers.get(source)
+                index_value = registers.get(index)
+                if base_value is not None and index_value is not None:
+                    effective_address = base_value + (index_value << shift)
+                    if effective_address <= _MASK64:
+                        registers[destination] = effective_address
+                    else:
+                        registers.pop(destination, None)
                 else:
                     registers.pop(destination, None)
                 continue
