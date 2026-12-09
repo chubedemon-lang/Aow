@@ -56,8 +56,21 @@ class PresenceTests(unittest.TestCase):
         self.registry.bind(self.s)
         self.s.enter_world()
         for invalid in ("", "x" * 129, None, 7):
-            with self.assertRaises(ValueError):
-                self.registry.enter_map(self.s, invalid)
+            with self.subTest(invalid=repr(invalid)):
+                with self.assertRaises(ValueError):
+                    self.registry.enter_map(self.s, invalid)
+        self.assertIsNone(self.registry.get("p1").map_id)
+
+    def test_string_subclass_map_id_rejected_without_len_hook(self):
+        self.registry.bind(self.s)
+        self.s.enter_world()
+
+        class HostileMapId(str):
+            def __len__(self):
+                raise AssertionError("custom __len__ must not run")
+
+        with self.assertRaises(ValueError):
+            self.registry.enter_map(self.s, HostileMapId("map-evil"))
         self.assertIsNone(self.registry.get("p1").map_id)
 
     def test_other_session_cannot_modify_presence(self):
