@@ -39,12 +39,14 @@ class PresenceRegistry:
             return presence
 
     def enter_map(self, session: Session, map_id: str) -> PlayerPresence:
+        # Validate exact built-in strings before len()/hashing so a str
+        # subclass cannot run caller-defined hooks at this state boundary.
+        if type(map_id) is not str or not (1 <= len(map_id) <= 128):
+            raise ValueError("invalid map_id")
         with self._lock:
             current = self._require_owner(session)
             if session.state != SessionState.IN_WORLD:
                 raise SessionTransitionError("world entry required")
-            if not isinstance(map_id, str) or not (1 <= len(map_id) <= 128):
-                raise ValueError("invalid map_id")
             if current.map_id is not None:
                 raise PresenceError("leave current map before entering another")
             updated = PlayerPresence(current.player_id, current.session_id, map_id)
