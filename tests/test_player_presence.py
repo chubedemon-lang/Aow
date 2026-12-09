@@ -112,3 +112,7 @@ class PresenceTests(unittest.TestCase):
             self.registry.release(impostor)
 
         self.assertEqual(self.registry.get("p1").session_id, "s1")
+
+
+if __name__ == "__main__":
+    unittest.main()
