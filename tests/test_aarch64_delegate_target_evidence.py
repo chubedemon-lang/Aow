@@ -450,6 +450,44 @@ class DelegateTargetEvidenceTests(unittest.TestCase):
             {"resolution": "unknown"},
         )
 
+    def test_join_preserves_pointer_proven_on_every_path(self):
+        code = words(
+            b_cond(self.start, self.start + 16),
+            adr(9, self.start + 4, self.callback),
+            mov_x(2, 9),
+            b(self.start + 12, self.start + 20),
+            adr(2, self.start + 16, self.callback),
+            bl(self.start + 20, self.constructor),
+        )
+        result = self.analyze(code)
+        self.assertEqual(
+            result[0]["candidate_method_pointer_arguments"]["x2"],
+            {
+                "resolution": "unique_metadata_method",
+                "method": self.callback_label,
+            },
+        )
+
+    def test_join_drops_conflicting_pointer_values(self):
+        other_callback = self.callback + 0x100
+        targets = dict(self.targets)
+        targets[other_callback] = [
+            "com.geargames.common.network.OtherReceiver::OnMessage/p1"
+        ]
+        code = words(
+            b_cond(self.start, self.start + 16),
+            adr(9, self.start + 4, self.callback),
+            mov_x(2, 9),
+            b(self.start + 12, self.start + 20),
+            adr(2, self.start + 16, other_callback),
+            bl(self.start + 20, self.constructor),
+        )
+        result = self.analyze(code, targets=targets)
+        self.assertEqual(
+            result[0]["candidate_method_pointer_arguments"]["x2"],
+            {"resolution": "unknown"},
+        )
+
     def test_ambiguous_metadata_target_is_not_named(self):
         targets = dict(self.targets)
         targets[self.callback] = [

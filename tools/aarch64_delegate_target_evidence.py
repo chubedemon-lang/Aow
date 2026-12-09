@@ -306,19 +306,24 @@ def summarize_delegate_method_pointer_arguments(
             continue
 
         incoming = predecessors[block_index]
-        if block_index == 0 or len(incoming) != 1:
+        if block_index == 0 or not incoming:
             registers = {}
+        elif all(
+            predecessor < block_index and predecessor in outgoing_states
+            for predecessor in incoming
+        ):
+            # A value survives a forward join only when every incoming path
+            # independently proves the exact same value. Conflicting or
+            # missing definitions are dropped; backedges are never iterated.
+            states = [outgoing_states[pred] for pred in sorted(incoming)]
+            registers = {
+                register: value
+                for register, value in states[0].items()
+                if all(state.get(register) == value for state in states[1:])
+            }
         else:
-            predecessor = next(iter(incoming))
-            if (
-                predecessor < block_index
-                and blocks[predecessor][0] < block_start
-                and predecessor in outgoing_states
-            ):
-                registers = dict(outgoing_states[predecessor])
-            else:
-                # Do not merge joins or iterate backedges.
-                registers = {}
+            # A backedge or not-yet-available predecessor is unresolved.
+            registers = {}
 
         for instruction_index in range(block_start, block_end):
             word = words[instruction_index]
