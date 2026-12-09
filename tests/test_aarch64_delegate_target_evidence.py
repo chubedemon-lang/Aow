@@ -356,7 +356,7 @@ class DelegateTargetEvidenceTests(unittest.TestCase):
     def test_unknown_instruction_clears_pointer_state(self):
         code = words(
             adr(2, self.start, self.callback),
-            0x8B010000,  # unsupported ADD-register form
+            0x8B010042,  # ADD X2, X2, X1; unknown X1 invalidates X2 provenance
             bl(self.start + 8, self.constructor),
         )
         result = self.analyze(code)
