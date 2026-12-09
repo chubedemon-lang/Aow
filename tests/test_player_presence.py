@@ -114,5 +114,28 @@ class PresenceTests(unittest.TestCase):
         self.assertEqual(self.registry.get("p1").session_id, "s1")
 
 
+    def test_stale_session_cannot_release_reconnected_player(self):
+        self.registry.bind(self.s)
+        self.s.enter_world()
+        self.registry.enter_map(self.s, "old-map")
+        self.s.close()
+        self.registry.release(self.s)
+
+        replacement = Session("s1")
+        replacement.authenticate("p1")
+        self.registry.bind(replacement)
+        replacement.enter_world()
+        self.registry.enter_map(replacement, "new-map")
+
+        with self.assertRaises(PresenceError):
+            self.registry.release(self.s)
+        with self.assertRaises(PresenceError):
+            self.registry.enter_map(self.s, "stale-map")
+
+        current = self.registry.get("p1")
+        self.assertEqual(current.session_id, "s1")
+        self.assertEqual(current.map_id, "new-map")
+
+
 if __name__ == "__main__":
     unittest.main()
