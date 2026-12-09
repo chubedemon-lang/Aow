@@ -69,6 +69,10 @@ def str_x(source, base, byte_offset=0):
 def mov_x(destination, source):
     return 0xAA0003E0 | (source << 16) | destination
 
+def mov_w(destination, source):
+    """Encode the 32-bit ORR alias MOV Wd, Wm used for clobber tests."""
+    return 0x2A0003E0 | (source << 16) | destination
+
 
 def bl(pc, target):
     delta = target - pc
@@ -477,6 +481,22 @@ class DelegateTargetEvidenceTests(unittest.TestCase):
             0xD503201F,  # NOP on the fallthrough path
             bl(self.start + 12, self.constructor),
             b(self.start + 16, self.start + 12),  # self-loop backedge
+        )
+        result = self.analyze(code)
+        self.assertEqual(
+            result[0]["candidate_method_pointer_arguments"]["x2"],
+            {"resolution": "unknown"},
+        )
+
+    def test_join_drops_pointer_clobbered_by_w_register_write(self):
+        code = words(
+            b_cond(self.start, self.start + 16),
+            adr(2, self.start + 4, self.callback),
+            b(self.start + 8, self.start + 24),
+            0xD503201F,  # Unreachable padding.
+            adr(2, self.start + 16, self.callback),
+            mov_w(2, 31),  # A W-register write invalidates the X2 pointer.
+            bl(self.start + 24, self.constructor),
         )
         result = self.analyze(code)
         self.assertEqual(

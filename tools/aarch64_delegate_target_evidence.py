@@ -1,7 +1,8 @@
 """Redacted AArch64 delegate method-pointer argument evidence.
 
-This bounded CFG pass follows only ADR/ADRP, 64-bit ADD-immediate,
-relocation-backed LDR X, and unshifted MOV X copies. It reports metadata
+This bounded CFG pass follows ADR/ADRP, 64-bit ADD-immediate and
+ADD-register address calculations, relocation-backed LDR X (unsigned immediate
+and UXTX register-offset forms), and unshifted MOV X copies. It reports metadata
 method labels at allowlisted direct delegate-constructor calls, never pointer
 values, addresses, instructions, APK bytes, or packet data.
 
