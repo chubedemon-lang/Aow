@@ -73,7 +73,7 @@ def _decode_add_x_immediate(word):
 
 def _decode_add_x_register(word):
     """Decode ADD Xd, Xn, Xm, LSL #shift (without flag updates)."""
-    if (word & 0xFFE0C000) != 0x8B000000:
+    if (word & 0xFFE00000) != 0x8B000000:
         return None
     destination = word & 0x1F
     source = (word >> 5) & 0x1F
