@@ -23,6 +23,9 @@ class PresenceRegistry:
     def __init__(self):
         self._players: dict[str, PlayerPresence] = {}
         self._sessions: dict[str, str] = {}
+        # Keep the exact in-process owner so a second Session with copied IDs
+        # cannot release another connection's presence.
+        self._session_objects: dict[str, Session] = {}
         self._lock = RLock()
 
     def bind(self, session: Session) -> PlayerPresence:
@@ -36,6 +39,7 @@ class PresenceRegistry:
             presence = PlayerPresence(session.player_id, session.session_id)
             self._players[session.player_id] = presence
             self._sessions[session.session_id] = session.player_id
+            self._session_objects[session.session_id] = session
             return presence
 
     def enter_map(self, session: Session, map_id: str) -> PlayerPresence:
@@ -64,10 +68,12 @@ class PresenceRegistry:
 
     def release(self, session: Session) -> None:
         with self._lock:
-            # Called before/after session.close(); ownership is based on IDs, not state.
-            self._require_owner(session)
-            del self._players[session.player_id]
-            del self._sessions[session.session_id]
+            # Release is valid both before and after close(); the exact bound
+            # Session object remains the owner even after close() clears player_id.
+            current = self._require_owner(session)
+            del self._players[current.player_id]
+            del self._sessions[current.session_id]
+            del self._session_objects[current.session_id]
 
     def get(self, player_id: str) -> PlayerPresence | None:
         with self._lock:
@@ -78,7 +84,12 @@ class PresenceRegistry:
             if not isinstance(session, Session):
                 raise TypeError("session required")
             player_id = self._sessions.get(session.session_id)
-            if player_id is None or player_id != session.player_id:
+            if player_id is None or self._session_objects.get(session.session_id) is not session:
+                raise PresenceError("session does not own player")
+            if session.state == SessionState.CLOSED:
+                if session.player_id is not None:
+                    raise PresenceError("closed session has inconsistent player")
+            elif session.player_id != player_id:
                 raise PresenceError("session does not own player")
             current = self._players.get(player_id)
             if current is None or current.session_id != session.session_id:
