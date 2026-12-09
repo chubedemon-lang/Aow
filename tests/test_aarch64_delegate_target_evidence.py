@@ -468,6 +468,22 @@ class DelegateTargetEvidenceTests(unittest.TestCase):
             },
         )
 
+    def test_join_drops_pointer_when_backedge_reaches_join(self):
+        # Both forward paths prove the same pointer, but the loop backedge
+        # is not iterated and therefore cannot contribute a proven state.
+        code = words(
+            adr(2, self.start, self.callback),
+            b_cond(self.start + 4, self.start + 12),
+            0xD503201F,  # NOP on the fallthrough path
+            bl(self.start + 12, self.constructor),
+            b(self.start + 16, self.start + 12),  # self-loop backedge
+        )
+        result = self.analyze(code)
+        self.assertEqual(
+            result[0]["candidate_method_pointer_arguments"]["x2"],
+            {"resolution": "unknown"},
+        )
+
     def test_join_drops_conflicting_pointer_values(self):
         other_callback = self.callback + 0x100
         targets = dict(self.targets)
