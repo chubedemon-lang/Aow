@@ -94,11 +94,11 @@ class SyntheticFrameTests(unittest.TestCase):
 
     def test_invalid_header_after_partial_body_clears_buffer_and_recovers(self):
         decoder = SyntheticFrameDecoder(max_payload=4)
-        decoder.feed(b"\x00\x01x")
+        decoder.feed(b"\x00\x02x")
         self.assertEqual(decoder.buffered_bytes, 3)
 
         with self.assertRaises(FrameError):
-            decoder.feed(b"\x00\x05")
+            decoder.feed(b"y\x00\x05")
 
         self.assertEqual(decoder.buffered_bytes, 0)
         self.assertEqual(decoder.feed(encode_synthetic_frame(b"z")), [b"z"])
