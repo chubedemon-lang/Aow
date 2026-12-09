@@ -53,6 +53,13 @@ def ldr_x(destination, base, byte_offset=0):
     return 0xF9400000 | ((byte_offset // 8) << 10) | (base << 5) | destination
 
 
+def ldr_x_register(destination, base, index, *, scaled=True, option=0x3):
+    return (
+        0xF8600800 | (index << 16) | (option << 13)
+        | (int(scaled) << 12) | (base << 5) | destination
+    )
+
+
 def str_x(source, base, byte_offset=0):
     if byte_offset % 8:
         raise ValueError("STR X offset must be 8-byte aligned")
@@ -214,6 +221,53 @@ class DelegateTargetEvidenceTests(unittest.TestCase):
             result[0]["candidate_method_pointer_arguments"]["x2"],
             {"resolution": "unknown"},
         )
+
+    def test_resolves_relocation_through_uxTX_register_offset_load(self):
+        pointer_table = 0x9000
+        callback_slot = pointer_table + 3 * 8
+        code = words(
+            adrp(8, self.start, pointer_table),
+            mov_x(9, 31),
+            add_x(9, 9, 3),
+            ldr_x_register(11, 8, 9, scaled=True),
+            mov_x(2, 11),
+            bl(self.start + 20, self.constructor),
+        )
+        result = self.analyze(
+            code,
+            relocations={
+                callback_slot: (R_AARCH64_RELATIVE, self.callback),
+            },
+        )
+        self.assertEqual(
+            result[0]["candidate_method_pointer_arguments"]["x2"],
+            {
+                "resolution": "unique_metadata_method",
+                "method": self.callback_label,
+            },
+        )
+
+    def test_register_offset_load_rejects_unknown_index_and_unsupported_extend(self):
+        for load in (
+            ldr_x_register(11, 8, 9, scaled=True),
+            ldr_x_register(11, 8, 9, scaled=True, option=0x2),
+        ):
+            code = words(
+                adrp(8, self.start, 0x9000),
+                load,
+                mov_x(2, 11),
+                bl(self.start + 12, self.constructor),
+            )
+            result = self.analyze(
+                code,
+                relocations={
+                    0x9000: (R_AARCH64_RELATIVE, self.callback),
+                },
+            )
+            self.assertEqual(
+                result[0]["candidate_method_pointer_arguments"]["x2"],
+                {"resolution": "unknown"},
+            )
 
     def test_resolves_encoded_method_usage_from_static_data_cell(self):
         pointer_slot = 0x9000
