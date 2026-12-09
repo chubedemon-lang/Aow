@@ -125,6 +125,13 @@ def _decode_w_register_write_destination(word):
     These instructions zero-extend their W result into the corresponding X
     register. They are not pointer-preserving operations in this analysis.
     """
+    if type(word) is int and 0 <= word <= 0xFFFFFFFF and not (word & 0x80000000):
+        # ADDS/SUBS (immediate), W form. The S bit distinguishes these
+        # encodings from the unflagged ADD/SUB forms decoded elsewhere.
+        if (word & 0x7F800000) in (0x31000000, 0x71000000):
+            destination = word & 0x1F
+            return destination if destination != 31 else None
+
     decoded = _decode_move_wide(word)
     if decoded is not None:
         _, destination, _, _, width_mask = decoded

@@ -82,6 +82,14 @@ def movz_w(destination, immediate):
     return 0x52800000 | (immediate << 5) | destination
 
 
+def adds_w(destination, source, immediate):
+    return 0x31000000 | (immediate << 10) | (source << 5) | destination
+
+
+def subs_w(destination, source, immediate):
+    return 0x71000000 | (immediate << 10) | (source << 5) | destination
+
+
 def bl(pc, target):
     delta = target - pc
     if delta % 4:
@@ -534,6 +542,42 @@ class DelegateTargetEvidenceTests(unittest.TestCase):
         self.assertEqual(
             result[0]["candidate_method_pointer_arguments"]["x2"],
             {"resolution": "unknown"},
+        )
+
+    def test_w_adds_immediate_invalidates_tracked_x_pointer(self):
+        code = words(
+            adr(2, self.start, self.callback),
+            adds_w(2, 2, 1),
+            bl(self.start + 8, self.constructor),
+        )
+        result = self.analyze(code)
+        self.assertEqual(
+            result[0]["candidate_method_pointer_arguments"]["x2"],
+            {"resolution": "unknown"},
+        )
+
+    def test_w_subs_immediate_invalidates_tracked_x_pointer(self):
+        code = words(
+            adr(2, self.start, self.callback),
+            subs_w(2, 2, 1),
+            bl(self.start + 8, self.constructor),
+        )
+        result = self.analyze(code)
+        self.assertEqual(
+            result[0]["candidate_method_pointer_arguments"]["x2"],
+            {"resolution": "unknown"},
+        )
+
+    def test_w_adds_to_wzr_does_not_clobber_tracked_pointer(self):
+        code = words(
+            adr(2, self.start, self.callback),
+            adds_w(31, 1, 1),
+            bl(self.start + 8, self.constructor),
+        )
+        result = self.analyze(code)
+        self.assertEqual(
+            result[0]["candidate_method_pointer_arguments"]["x2"],
+            {"resolution": "unique_metadata_method", "method": self.callback_label, "via": "direct_entry"},
         )
 
     def test_join_drops_conflicting_pointer_values(self):
