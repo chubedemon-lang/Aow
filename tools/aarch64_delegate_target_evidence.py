@@ -18,6 +18,10 @@ from tools.aarch64_call_argument_evidence import (
     _decode_bl_target,
     _decode_conditional_branch_target,
     _decode_move_register,
+    _decode_move_wide,
+    _decode_add_immediate,
+    _decode_sub_immediate,
+    _decode_orr_immediate,
     _decode_unconditional_branch_target,
     _is_indirect_branch,
     _is_indirect_call,
@@ -113,6 +117,25 @@ def _decode_ldr_x_unsigned(word):
         return None
     offset = ((word >> 10) & 0xFFF) * 8
     return destination, base, offset
+
+
+def _decode_w_register_write_destination(word):
+    """Return a destination written by supported 32-bit arithmetic forms.
+
+    These instructions zero-extend their W result into the corresponding X
+    register. They are not pointer-preserving operations in this analysis.
+    """
+    decoded = _decode_move_wide(word)
+    if decoded is not None:
+        _, destination, _, _, width_mask = decoded
+        return destination if width_mask == 0xFFFFFFFF and destination != 31 else None
+    for decoder in (_decode_add_immediate, _decode_sub_immediate, _decode_orr_immediate):
+        decoded = decoder(word)
+        if decoded is not None:
+            destination, _, _, width_mask = decoded
+            if width_mask == 0xFFFFFFFF and destination != 31:
+                return destination
+    return None
 
 
 def _method_name_from_label(label):
@@ -441,6 +464,11 @@ def summarize_delegate_method_pointer_arguments(
                     # W-register copies and writes to XZR are not pointer evidence.
                     if destination != 31:
                         registers.pop(destination, None)
+                continue
+
+            w_write = _decode_w_register_write_destination(word)
+            if w_write is not None:
+                registers.pop(w_write, None)
                 continue
 
             target = _decode_bl_target(word, pc)
