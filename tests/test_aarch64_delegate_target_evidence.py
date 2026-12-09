@@ -40,6 +40,13 @@ def add_x(destination, source, immediate):
     return 0x91000000 | (immediate << 10) | (source << 5) | destination
 
 
+def add_x_register(destination, source, index, shift=0):
+    return (
+        0x8B000000 | (index << 16) | (shift << 10)
+        | (source << 5) | destination
+    )
+
+
 def ldr_x(destination, base, byte_offset=0):
     if byte_offset % 8:
         raise ValueError("LDR X offset must be 8-byte aligned")
@@ -139,6 +146,73 @@ class DelegateTargetEvidenceTests(unittest.TestCase):
         self.assertEqual(
             result[0]["candidate_method_pointer_arguments"]["x2"]["method"],
             self.callback_label,
+        )
+
+    def test_resolves_relocation_after_shifted_register_address_calculation(self):
+        pointer_table = 0x9000
+        callback_slot = pointer_table + 3 * 8
+        code = words(
+            adrp(8, self.start, pointer_table),
+            mov_x(9, 31),
+            add_x(9, 9, 3),
+            add_x_register(10, 8, 9, 3),
+            ldr_x(11, 10),
+            mov_x(2, 11),
+            bl(self.start + 24, self.constructor),
+        )
+        result = self.analyze(
+            code,
+            relocations={
+                callback_slot: (R_AARCH64_RELATIVE, self.callback),
+            },
+        )
+        self.assertEqual(
+            result[0]["candidate_method_pointer_arguments"]["x2"],
+            {
+                "resolution": "unique_metadata_method",
+                "method": self.callback_label,
+            },
+        )
+
+    def test_shifted_register_address_calculation_stays_unresolved_without_index(self):
+        pointer_table = 0x9000
+        code = words(
+            adrp(8, self.start, pointer_table),
+            add_x_register(10, 8, 9, 3),
+            ldr_x(11, 10),
+            mov_x(2, 11),
+            bl(self.start + 16, self.constructor),
+        )
+        result = self.analyze(
+            code,
+            relocations={
+                pointer_table: (R_AARCH64_RELATIVE, self.callback),
+            },
+        )
+        self.assertEqual(
+            result[0]["candidate_method_pointer_arguments"]["x2"],
+            {"resolution": "unknown"},
+        )
+
+    def test_shifted_register_address_overflow_drops_pointer_state(self):
+        start = 0xFFFFFFFFFFFFF000
+        constructor = start - 0x1000
+        code = words(
+            adr(8, start, 0xFFFFFFFFFFFFFFF0),
+            mov_x(9, 31),
+            add_x(9, 9, 4),
+            add_x_register(10, 8, 9, 3),
+            mov_x(2, 10),
+            bl(start + 20, constructor),
+        )
+        result = self.analyze(
+            code,
+            targets={constructor: [self.constructor_label]},
+            start_va=start,
+        )
+        self.assertEqual(
+            result[0]["candidate_method_pointer_arguments"]["x2"],
+            {"resolution": "unknown"},
         )
 
     def test_resolves_encoded_method_usage_from_static_data_cell(self):
@@ -282,7 +356,7 @@ class DelegateTargetEvidenceTests(unittest.TestCase):
     def test_unknown_instruction_clears_pointer_state(self):
         code = words(
             adr(2, self.start, self.callback),
-            0x8B010000,  # unsupported ADD-register form
+            0x8B010042,  # ADD X2, X2, X1; unknown X1 invalidates X2 provenance
             bl(self.start + 8, self.constructor),
         )
         result = self.analyze(code)
