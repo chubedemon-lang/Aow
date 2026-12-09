@@ -83,6 +83,26 @@ def _decode_add_x_register(word):
     return destination, source, index, (word >> 10) & 0x3F
 
 
+def _decode_ldr_x_register(word):
+    """Decode LDR Xt, [Xn, Xm, UXTX{, LSL #3}] only.
+
+    Other extend modes are unsupported because this pass tracks unsigned
+    pointer/index values rather than signed or 32-bit index semantics.
+    """
+    if type(word) is not int or not 0 <= word <= 0xFFFFFFFF:
+        return None
+    if (word & 0xFFE00C00) != 0xF8600800:
+        return None
+    destination = word & 0x1F
+    base = (word >> 5) & 0x1F
+    index = (word >> 16) & 0x1F
+    option = (word >> 13) & 0x7
+    scaled = (word >> 12) & 1
+    if destination == 31 or base == 31 or index == 31 or option != 0x3:
+        return None
+    return destination, base, index, (3 if scaled else 0)
+
+
 def _decode_ldr_x_unsigned(word):
     if (word & 0xFFC00000) != 0xF9400000:
         return None
@@ -336,6 +356,38 @@ def summarize_delegate_method_pointer_arguments(
                         registers[destination] = effective_address
                     else:
                         registers.pop(destination, None)
+                else:
+                    registers.pop(destination, None)
+                continue
+
+            register_load = _decode_ldr_x_register(word)
+            if register_load is not None:
+                destination, base_register, index_register, shift = register_load
+                base = registers.get(base_register)
+                index = registers.get(index_register)
+                effective_address = None
+                relocation = None
+                if base is not None and index is not None:
+                    offset = index << shift
+                    if offset <= _MASK64 and base <= _MASK64 - offset:
+                        effective_address = base + offset
+                        relocation = relocations.get(effective_address)
+                if (
+                    type(relocation) is tuple
+                    and len(relocation) == 2
+                    and type(relocation[0]) is int
+                    and relocation[0] == R_AARCH64_RELATIVE
+                    and type(relocation[1]) is int
+                    and 0 <= relocation[1] <= _MASK64
+                ):
+                    registers[destination] = relocation[1]
+                elif (
+                    relocation is None
+                    and effective_address is not None
+                    and static_memory_values is not None
+                    and effective_address in static_memory_values
+                ):
+                    registers[destination] = static_memory_values[effective_address]
                 else:
                     registers.pop(destination, None)
                 continue
