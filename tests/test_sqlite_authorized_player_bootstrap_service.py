@@ -400,5 +400,18 @@ class SqliteAuthorizedPlayerBootstrapServiceTests(unittest.TestCase):
         self.assertFalse(reopened_db.in_transaction)
 
 
+    def test_rotated_session_replaces_bootstrap_authorization(self):
+        replacement = self.service.sessions.rotate(self.owner_token)
+
+        with self.assertRaises(SessionError):
+            self.service.get_snapshot(self.owner_token, self.character_id)
+
+        snapshot = self.service.get_snapshot(replacement, self.character_id)
+        self.assertEqual(snapshot.character, self.created.character)
+        self.assertEqual(snapshot.inventory.items, (("ore", 2), ("potion", 3)))
+        self.assertEqual(snapshot.wallet_balance, 0)
+        self.assertFalse(self.db.in_transaction)
+
+
 if __name__ == "__main__":
     unittest.main()
