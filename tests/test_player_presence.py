@@ -168,5 +168,35 @@ class PresenceTests(unittest.TestCase):
         self.assertEqual(self.registry.get("p1").map_id, "new-map")
 
 
+    def test_concurrent_disconnect_has_one_winner_and_no_orphan(self):
+        from threading import Barrier, Thread
+
+        self.registry.bind(self.s)
+        self.s.enter_world()
+        self.registry.enter_map(self.s, "concurrent-map")
+        barrier = Barrier(3)
+        outcomes = []
+
+        def disconnect():
+            barrier.wait()
+            try:
+                self.registry.disconnect(self.s)
+                outcomes.append("disconnected")
+            except PresenceError:
+                outcomes.append("already-removed")
+
+        workers = [Thread(target=disconnect) for _ in range(2)]
+        for worker in workers:
+            worker.start()
+        barrier.wait()
+        for worker in workers:
+            worker.join(timeout=2)
+            self.assertFalse(worker.is_alive(), "disconnect worker did not finish")
+
+        self.assertCountEqual(outcomes, ["disconnected", "already-removed"])
+        self.assertIsNone(self.registry.get("p1"))
+        self.assertEqual(self.s.state.value, "closed")
+
+
 if __name__ == "__main__":
     unittest.main()
