@@ -179,6 +179,9 @@ class SqliteInventoryStoreTests(unittest.TestCase):
             self.db.execute("SELECT value FROM caller_work").fetchall(),
             [("keep",)],
         )
+        # Integrity audit intentionally rejects all triggers; remove the
+        # one-shot fault injector after it has served its purpose.
+        self.db.execute("DROP TRIGGER reject_inventory_receipt")
         self.assertEqual(self.store.verify_integrity()["mutations"], 0)
         self.assertFalse(self.db.in_transaction)
 
