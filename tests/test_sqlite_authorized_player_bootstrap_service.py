@@ -367,5 +367,38 @@ class SqliteAuthorizedPlayerBootstrapServiceTests(unittest.TestCase):
         self.assertEqual(self.db.total_changes, before_changes)
 
 
+    def test_expired_session_after_reopen_preserves_durable_player_state(self):
+        self.db.close()
+
+        reopened_db = sqlite3.connect(
+            self.path, timeout=10, isolation_level=None
+        )
+        self.addCleanup(reopened_db.close)
+        reopened = SqliteAuthorizedPlayerBootstrapService(
+            reopened_db, ttl_seconds=30, clock=lambda: self.now[0]
+        )
+
+        self.now[0] += 30
+        with self.assertRaises(SessionError):
+            reopened.get_snapshot(self.owner_token, self.character_id)
+
+        self.assertEqual(
+            reopened_db.execute(
+                "SELECT level, experience FROM player_state_snapshots "
+                "WHERE character_id=?",
+                (str(self.character_id),),
+            ).fetchone(),
+            (6, 245),
+        )
+        self.assertEqual(
+            reopened_db.execute(
+                "SELECT balance FROM wallets WHERE character_id=?",
+                (self.character_id,),
+            ).fetchone()[0],
+            0,
+        )
+        self.assertFalse(reopened_db.in_transaction)
+
+
 if __name__ == "__main__":
     unittest.main()
