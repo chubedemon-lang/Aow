@@ -22,6 +22,25 @@ class PresenceTests(unittest.TestCase):
         self.s.close()
         self.assertIsNone(self.registry.get("p1"))
 
+    def test_get_rejects_hostile_string_subclass_before_hashing(self):
+        class HostilePlayerId(str):
+            def __len__(self):
+                raise AssertionError("custom __len__ must not run")
+
+            def __hash__(self):
+                raise AssertionError("custom __hash__ must not run")
+
+        self.registry.bind(self.s)
+        self.assertIsNone(self.registry.get(HostilePlayerId("p1")))
+        self.assertEqual(self.registry.get("p1").session_id, "s1")
+
+    def test_get_rejects_invalid_player_id_without_mutation(self):
+        self.registry.bind(self.s)
+        for invalid in ("", "x" * 129, None, 7):
+            with self.subTest(invalid=repr(invalid)):
+                self.assertIsNone(self.registry.get(invalid))
+        self.assertEqual(self.registry.get("p1").session_id, "s1")
+
     def test_unauthenticated_cannot_bind(self):
         with self.assertRaises(SessionTransitionError):
             self.registry.bind(Session("anonymous"))
