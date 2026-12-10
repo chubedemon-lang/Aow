@@ -851,8 +851,11 @@ class SqliteInventoryStore:
             separators=(",", ":"), ensure_ascii=True,
         )
         owns_transaction = not self.db.in_transaction
+        savepoint_name = "inventory_apply"
         if owns_transaction:
             self.db.execute("BEGIN IMMEDIATE")
+        else:
+            self.db.execute("SAVEPOINT " + savepoint_name)
         try:
             previous = self.db.execute(
                 "SELECT character_id, expected_revision, payload_json, result_json, "
@@ -877,6 +880,8 @@ class SqliteInventoryStore:
                 )
                 if owns_transaction:
                     self.db.commit()
+                else:
+                    self.db.execute("RELEASE SAVEPOINT " + savepoint_name)
                 return InventoryMutation(snapshot, True)
 
             header = self.db.execute(
@@ -951,8 +956,13 @@ class SqliteInventoryStore:
             )
             if owns_transaction:
                 self.db.commit()
+            else:
+                self.db.execute("RELEASE SAVEPOINT " + savepoint_name)
             return InventoryMutation(snapshot, False)
         except BaseException:
             if owns_transaction:
                 self.db.rollback()
+            else:
+                self.db.execute("ROLLBACK TO SAVEPOINT " + savepoint_name)
+                self.db.execute("RELEASE SAVEPOINT " + savepoint_name)
             raise
