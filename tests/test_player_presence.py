@@ -41,6 +41,32 @@ class PresenceTests(unittest.TestCase):
                 self.assertIsNone(self.registry.get(invalid))
         self.assertEqual(self.registry.get("p1").session_id, "s1")
 
+    def test_bind_rejects_session_subclass_before_attribute_access(self):
+        class HostileSession(Session):
+            def __getattribute__(self, name):
+                raise AssertionError("subclass attribute hook must not run")
+
+        hostile = object.__new__(HostileSession)
+        with self.assertRaises(TypeError):
+            self.registry.bind(hostile)
+        self.assertIsNone(self.registry.get("p1"))
+
+    def test_registry_operations_reject_session_subclass_before_attribute_access(self):
+        class HostileSession(Session):
+            def __getattribute__(self, name):
+                raise AssertionError("subclass attribute hook must not run")
+
+        hostile = object.__new__(HostileSession)
+        for operation in (
+            self.registry.release,
+            self.registry.disconnect,
+            self.registry.leave_map,
+        ):
+            with self.subTest(operation=operation.__name__):
+                with self.assertRaises(TypeError):
+                    operation(hostile)
+        self.assertIsNone(self.registry.get("p1"))
+
     def test_unauthenticated_cannot_bind(self):
         with self.assertRaises(SessionTransitionError):
             self.registry.bind(Session("anonymous"))

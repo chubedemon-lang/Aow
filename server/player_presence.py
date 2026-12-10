@@ -29,6 +29,7 @@ class PresenceRegistry:
         self._lock = RLock()
 
     def bind(self, session: Session) -> PlayerPresence:
+        self._validate_session_type(session)
         with self._lock:
             if session.state != SessionState.AUTHENTICATED or session.player_id is None:
                 raise SessionTransitionError("authenticated session required")
@@ -99,10 +100,16 @@ class PresenceRegistry:
         with self._lock:
             return self._players.get(player_id)
 
+    @staticmethod
+    def _validate_session_type(session: Session) -> None:
+        # Session subclasses can override attribute access and lifecycle methods.
+        # Reject them before reading any caller-controlled attributes.
+        if type(session) is not Session:
+            raise TypeError("exact Session instance required")
+
     def _require_owner(self, session: Session) -> PlayerPresence:
+        self._validate_session_type(session)
         with self._lock:
-            if not isinstance(session, Session):
-                raise TypeError("session required")
             player_id = self._sessions.get(session.session_id)
             if player_id is None or self._session_objects.get(session.session_id) is not session:
                 raise PresenceError("session does not own player")
