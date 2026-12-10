@@ -243,5 +243,16 @@ class PresenceTests(unittest.TestCase):
         self.assertEqual(self.s.state.value, "closed")
 
 
+    def test_enter_map_rejects_session_subclass_before_attribute_access(self):
+        class HostileSession(Session):
+            def __getattribute__(self, name):
+                raise AssertionError("subclass attribute hook must not run")
+
+        hostile = object.__new__(HostileSession)
+        with self.assertRaises(TypeError):
+            self.registry.enter_map(hostile, "valid-synthetic-map")
+        self.assertIsNone(self.registry.get("p1"))
+
+
 if __name__ == "__main__":
     unittest.main()
