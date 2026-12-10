@@ -35,12 +35,17 @@ class SqliteSessionRevocationConcurrencyTests(unittest.TestCase):
                 revoker_db, ttl_seconds=60, clock=lambda: now
             )
 
-            revoke_started = threading.Event()
+            begin_attempted = threading.Event()
             revoke_finished = threading.Event()
             outcome = {}
 
+            def trace_revoker(sql):
+                if sql.strip().upper() == "BEGIN IMMEDIATE":
+                    begin_attempted.set()
+
+            revoker_db.set_trace_callback(trace_revoker)
+
             def revoke_account():
-                revoke_started.set()
                 try:
                     outcome["count"] = revoker_store.revoke_all_for_account(7001)
                 except BaseException as exc:
@@ -52,9 +57,9 @@ class SqliteSessionRevocationConcurrencyTests(unittest.TestCase):
                 self.assertEqual(account_id, 7001)
                 worker = threading.Thread(target=revoke_account)
                 worker.start()
-                self.assertTrue(revoke_started.wait(timeout=5))
-                # BEGIN IMMEDIATE serializes account revocation behind the
-                # protected transaction on the independent connection.
+                # The trace callback runs when the independent connection
+                # reaches BEGIN IMMEDIATE, not merely when its thread starts.
+                self.assertTrue(begin_attempted.wait(timeout=5))
                 self.assertFalse(revoke_finished.wait(timeout=0.1))
 
             worker.join(timeout=5)
