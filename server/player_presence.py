@@ -24,7 +24,7 @@ class PresenceRegistry:
         self._players: dict[str, PlayerPresence] = {}
         self._sessions: dict[str, str] = {}
         # Keep the exact in-process owner so a second Session with copied IDs
-        # cannot release another connection's presence.
+        # cannot release another object's presence.
         self._session_objects: dict[str, Session] = {}
         self._lock = RLock()
 
@@ -71,9 +71,25 @@ class PresenceRegistry:
             # Release is valid both before and after close(); the exact bound
             # Session object remains the owner even after close() clears player_id.
             current = self._require_owner(session)
-            del self._players[current.player_id]
-            del self._sessions[current.session_id]
-            del self._session_objects[current.session_id]
+            self._remove_presence(current)
+
+    def disconnect(self, session: Session) -> None:
+        """Atomically close a bound session and remove its presence.
+
+        Call this for registry-managed sessions instead of calling
+        Session.close() and PresenceRegistry.release() as separate operations.
+        The registry lock prevents another registry operation from observing
+        the intermediate closed-but-still-present state.
+        """
+        with self._lock:
+            current = self._require_owner(session)
+            session.close()
+            self._remove_presence(current)
+
+    def _remove_presence(self, current: PlayerPresence) -> None:
+        del self._players[current.player_id]
+        del self._sessions[current.session_id]
+        del self._session_objects[current.session_id]
 
     def get(self, player_id: str) -> PlayerPresence | None:
         with self._lock:
