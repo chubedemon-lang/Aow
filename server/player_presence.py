@@ -92,6 +92,10 @@ class PresenceRegistry:
         del self._session_objects[current.session_id]
 
     def get(self, player_id: str) -> PlayerPresence | None:
+        # This is a public lookup boundary. Reject subclasses before hashing:
+        # a str subclass can override __hash__ and execute caller code here.
+        if type(player_id) is not str or not (1 <= len(player_id) <= 128):
+            return None
         with self._lock:
             return self._players.get(player_id)
 
