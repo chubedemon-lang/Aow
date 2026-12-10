@@ -177,7 +177,7 @@ class SqliteAuthorizedInventoryServiceTests(unittest.TestCase):
         self.service.create(self.owner_token, 101, max_stack=10)
         entered = threading.Event()
         release = threading.Event()
-        revoke_started = threading.Event()
+        revoke_begin_attempted = threading.Event()
         revoke_done = threading.Event()
         outcome = {}
         original_apply = self.service._inventory.apply
@@ -206,7 +206,12 @@ class SqliteAuthorizedInventoryServiceTests(unittest.TestCase):
                 sessions = SqliteSessionStore(
                     connection, ttl_seconds=30, clock=lambda: self.now[0]
                 )
-                revoke_started.set()
+
+                def trace_revoker(sql):
+                    if sql.strip().upper() == "BEGIN IMMEDIATE":
+                        revoke_begin_attempted.set()
+
+                connection.set_trace_callback(trace_revoker)
                 outcome["revoked"] = sessions.revoke(self.owner_token)
             except BaseException as exc:
                 outcome["revoke_error"] = exc
@@ -219,7 +224,8 @@ class SqliteAuthorizedInventoryServiceTests(unittest.TestCase):
         mutation_thread.start()
         self.assertTrue(entered.wait(5))
         revoke_thread.start()
-        self.assertTrue(revoke_started.wait(5))
+        # Observe the actual SQLite lock attempt, not merely thread start.
+        self.assertTrue(revoke_begin_attempted.wait(5))
         try:
             self.assertFalse(
                 revoke_done.wait(0.2),
