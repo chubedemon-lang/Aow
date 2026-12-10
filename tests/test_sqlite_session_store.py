@@ -1132,6 +1132,40 @@ class SqliteSessionStoreTests(unittest.TestCase):
             1,
         )
 
+    def test_rotate_in_transaction_rolls_back_insert_when_delete_fails(self):
+        original = self.store.issue(503)
+        self.db.execute(
+            "CREATE TRIGGER reject_session_delete "
+            "BEFORE DELETE ON durable_sessions "
+            "BEGIN SELECT RAISE(ABORT, 'injected delete failure'); END"
+        )
+        self.db.execute("CREATE TABLE caller_state (value INTEGER NOT NULL)")
+        self.db.execute("BEGIN IMMEDIATE")
+        self.db.execute("INSERT INTO caller_state VALUES (11)")
+
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "injected delete failure"):
+            self.store.rotate_in_transaction(original)
+
+        # The SAVEPOINT must undo the replacement INSERT while preserving the
+        # caller's outer transaction and unrelated work.
+        self.assertTrue(self.db.in_transaction)
+        self.assertEqual(
+            self.db.execute("SELECT value FROM caller_state").fetchone(),
+            (11,),
+        )
+        self.assertEqual(
+            self.db.execute("SELECT count(*) FROM durable_sessions").fetchone()[0],
+            1,
+        )
+        self.db.commit()
+
+        self.assertFalse(self.db.in_transaction)
+        self.assertEqual(self.store.resolve(original), 503)
+        self.assertEqual(
+            self.db.execute("SELECT count(*) FROM durable_sessions").fetchone()[0],
+            1,
+        )
+
     def test_rotate_rejects_expired_and_revoked_tokens_without_replacement(self):
         expired = self.store.issue(504, ttl_seconds=1)
         revoked = self.store.issue(505)
