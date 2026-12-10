@@ -113,7 +113,6 @@ class PresenceTests(unittest.TestCase):
 
         self.assertEqual(self.registry.get("p1").session_id, "s1")
 
-
     def test_stale_session_cannot_release_reconnected_player(self):
         self.registry.bind(self.s)
         self.s.enter_world()
@@ -135,6 +134,38 @@ class PresenceTests(unittest.TestCase):
         current = self.registry.get("p1")
         self.assertEqual(current.session_id, "s1")
         self.assertEqual(current.map_id, "new-map")
+
+    def test_disconnect_atomically_closes_and_removes_in_map_presence(self):
+        self.registry.bind(self.s)
+        self.s.enter_world()
+        self.registry.enter_map(self.s, "synthetic-map")
+
+        self.registry.disconnect(self.s)
+
+        self.assertIsNone(self.registry.get("p1"))
+        self.assertIsNone(self.s.player_id)
+        self.assertEqual(self.s.state.value, "closed")
+        with self.assertRaises(PresenceError):
+            self.registry.disconnect(self.s)
+
+    def test_stale_session_cannot_disconnect_replacement(self):
+        self.registry.bind(self.s)
+        self.s.enter_world()
+        self.registry.enter_map(self.s, "old-map")
+        self.s.close()
+        self.registry.release(self.s)
+
+        replacement = Session("s1")
+        replacement.authenticate("p1")
+        self.registry.bind(replacement)
+        replacement.enter_world()
+        self.registry.enter_map(replacement, "new-map")
+
+        with self.assertRaises(PresenceError):
+            self.registry.disconnect(self.s)
+
+        self.assertEqual(replacement.state.value, "in_world")
+        self.assertEqual(self.registry.get("p1").map_id, "new-map")
 
 
 if __name__ == "__main__":
