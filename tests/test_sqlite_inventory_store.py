@@ -1033,5 +1033,40 @@ class SqliteInventoryStoreTests(unittest.TestCase):
             self.store.apply("hero", "tampered-float", 0, [("potion", 1)])
 
 
+    def test_verify_integrity_and_exact_replay_after_database_reopen(self):
+        self.store.create("hero", capacity=4, max_stack=20)
+        first = self.store.apply(
+            "hero", "durable-first", 0, [("potion", 4), ("ore", 2)]
+        )
+        self.store.apply(
+            "hero", "durable-second", 1, [("potion", -1)]
+        )
+
+        reopened = sqlite3.connect(
+            self.path, timeout=10, isolation_level=None
+        )
+        self.addCleanup(reopened.close)
+        recovered = SqliteInventoryStore(reopened)
+
+        self.assertEqual(
+            recovered.verify_integrity(),
+            {
+                "snapshots": 1,
+                "items": 2,
+                "mutations": 2,
+                "anchored_snapshots": 1,
+                "legacy_unanchored_snapshots": 0,
+            },
+        )
+        replay = recovered.apply(
+            "hero", "durable-first", 0, [("ore", 2), ("potion", 4)]
+        )
+        self.assertTrue(replay.replayed)
+        self.assertEqual(replay.snapshot, first.snapshot)
+        self.assertEqual(recovered.get("hero").revision, 2)
+        self.assertEqual(recovered.get("hero").count("potion"), 3)
+        self.assertFalse(reopened.in_transaction)
+
+
 if __name__ == "__main__":
     unittest.main()
