@@ -272,8 +272,15 @@ class SqliteAuthorizedInventoryServiceTests(unittest.TestCase):
         self.assertEqual(revoke_db.execute("SELECT changes()").fetchone()[0], 1)
 
         started = threading.Event()
+        mutation_begin_attempted = threading.Event()
         finished = threading.Event()
         outcome = {}
+
+        def trace_mutator(sql):
+            if sql.strip().upper() == "BEGIN IMMEDIATE":
+                mutation_begin_attempted.set()
+
+        self.db.set_trace_callback(trace_mutator)
 
         def mutate():
             started.set()
@@ -290,6 +297,7 @@ class SqliteAuthorizedInventoryServiceTests(unittest.TestCase):
         worker = threading.Thread(target=mutate)
         worker.start()
         self.assertTrue(started.wait(5))
+        self.assertTrue(mutation_begin_attempted.wait(5))
         try:
             self.assertFalse(
                 finished.wait(0.2),
@@ -297,6 +305,8 @@ class SqliteAuthorizedInventoryServiceTests(unittest.TestCase):
             )
         finally:
             revoke_db.commit()
+            worker.join(5)
+            self.db.set_trace_callback(None)
         worker.join(5)
         self.assertFalse(worker.is_alive())
         self.assertIsInstance(outcome.get("error"), SessionError)
