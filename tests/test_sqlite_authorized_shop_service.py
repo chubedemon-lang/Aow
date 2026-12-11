@@ -397,5 +397,68 @@ class SqliteAuthorizedShopServiceTests(unittest.TestCase):
         self.assertEqual(self.service._shop.verify_integrity()["purchases"], 1)
 
 
+    def test_purchase_receipt_replays_after_database_reopen(self):
+        first = self.service.purchase(
+            self.owner_token, 101, "restart-stable-buy", 0, 0,
+            "potion-pack", 2,
+        )
+        self.assertEqual(first.player.currency, 76)
+        self.assertEqual(first.inventory.count("potion"), 2)
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM shop_purchase_receipts"
+            ).fetchone()[0],
+            1,
+        )
+
+        # Recreate every shop/session facade over the same durable database.
+        self.db.close()
+        reopened = sqlite3.connect(
+            self.path, timeout=10, isolation_level=None, check_same_thread=False
+        )
+        self.addCleanup(reopened.close)
+        service = SqliteAuthorizedShopService(
+            reopened, self.offers, max_purchase_quantity=5,
+            ttl_seconds=30, clock=lambda: self.now[0],
+        )
+
+        replay = service.purchase(
+            self.owner_token, 101, "restart-stable-buy", 0, 0,
+            "potion-pack", 2,
+        )
+        self.assertTrue(replay.replayed)
+        self.assertEqual(replay.character_id, first.character_id)
+        self.assertEqual(replay.offer_id, first.offer_id)
+        self.assertEqual(replay.quantity, first.quantity)
+        self.assertEqual(replay.total, first.total)
+        self.assertEqual(replay.player, first.player)
+        self.assertEqual(replay.inventory, first.inventory)
+        players = SqlitePlayerStateStore(reopened)
+        inventory = SqliteInventoryStore(reopened)
+        self.assertEqual(players.get("101").currency, 76)
+        self.assertEqual(inventory.get("101").count("potion"), 2)
+        self.assertEqual(
+            reopened.execute(
+                "SELECT count(*) FROM shop_purchase_receipts"
+            ).fetchone()[0],
+            1,
+        )
+        self.assertEqual(
+            reopened.execute(
+                "SELECT count(*) FROM player_state_mutations "
+                "WHERE substr(request_id, 1, 5) = 'shop-'"
+            ).fetchone()[0],
+            1,
+        )
+        self.assertEqual(
+            reopened.execute(
+                "SELECT count(*) FROM inventory_mutations "
+                "WHERE substr(request_id, 1, 5) = 'shop-'"
+            ).fetchone()[0],
+            1,
+        )
+        self.assertFalse(reopened.in_transaction)
+
+
 if __name__ == "__main__":
     unittest.main()
