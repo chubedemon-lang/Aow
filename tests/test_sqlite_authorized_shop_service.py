@@ -9,7 +9,7 @@ from server.sessions import SessionError
 from server.sqlite_authorized_shop_service import SqliteAuthorizedShopService
 from server.sqlite_inventory_store import SqliteInventoryStore
 from server.sqlite_player_state_store import SqlitePlayerStateStore
-from server.sqlite_shop_store import ShopOffer, ShopPurchase
+from server.sqlite_shop_store import ShopOffer, ShopPurchase, ShopOperationConflict
 from server.sqlite_session_store import SqliteSessionStore
 
 
@@ -391,6 +391,60 @@ class SqliteAuthorizedShopServiceTests(unittest.TestCase):
             self.db.execute(
                 "SELECT count(*) FROM shop_purchase_receipts WHERE request_id=?",
                 ("restart-buy",),
+            ).fetchone()[0],
+            1,
+        )
+        self.assertEqual(self.service._shop.verify_integrity()["purchases"], 1)
+
+
+    def test_exact_receipt_replay_survives_catalog_reprice_and_removal(self):
+        first = self.service.purchase(
+            self.owner_token, 101, "catalog-drift-buy",
+            0, 0, "potion-pack", 2,
+        )
+        self.assertEqual(first.total, 24)
+        self.assertEqual(first.player.currency, 76)
+        self.assertEqual(first.inventory.count("potion"), 2)
+
+        # Simulate a restart with a changed catalog: the purchased offer has
+        # been removed and the remaining offer has a different price.
+        self.db.close()
+        self.db = sqlite3.connect(
+            self.path, timeout=10, isolation_level=None, check_same_thread=False
+        )
+        changed_offers = {
+            "rare-token": ShopOffer("rare-token", "token", 1),
+        }
+        self.service = SqliteAuthorizedShopService(
+            self.db, changed_offers, max_purchase_quantity=5,
+            ttl_seconds=30, clock=lambda: self.now[0],
+        )
+        self.players = SqlitePlayerStateStore(self.db)
+        self.inventory = SqliteInventoryStore(self.db)
+
+        replay = self.service.purchase(
+            self.owner_token, 101, "catalog-drift-buy",
+            0, 0, "potion-pack", 2,
+        )
+        self.assertTrue(replay.replayed)
+        self.assertEqual(replay.total, 24)
+        self.assertEqual(replay.player, first.player)
+        self.assertEqual(replay.inventory, first.inventory)
+        self.assertEqual(self.players.get("101").currency, 76)
+        self.assertEqual(self.inventory.get("101").count("potion"), 2)
+
+        # Reusing the same id for different caller intent must still fail,
+        # even though the original offer is absent from the new catalog.
+        with self.assertRaises(ShopOperationConflict):
+            self.service.purchase(
+                self.owner_token, 101, "catalog-drift-buy",
+                0, 0, "potion-pack", 3,
+            )
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM shop_purchase_receipts "
+                "WHERE request_id = ?",
+                ("catalog-drift-buy",),
             ).fetchone()[0],
             1,
         )
