@@ -370,6 +370,43 @@ class SqliteQuestInventoryAwardStoreTests(unittest.TestCase):
         self.assertFalse(self.db.in_transaction)
 
 
+    def test_exact_retry_after_database_reopen_returns_original_receipt(self):
+        first = self.grant()
+        self.db.close()
+
+        self.db = sqlite3.connect(
+            self.path, timeout=10, isolation_level=None
+        )
+        self.inventory = SqliteInventoryStore(self.db)
+        self.awards = SqliteQuestInventoryAwardStore(
+            self.db, self.inventory
+        )
+
+        later = self.inventory.apply(
+            "hero", "after-restart-change", 1, [("potion", 1)]
+        )
+        replay = self.grant()
+
+        self.assertEqual(first.snapshot, replay.snapshot)
+        self.assertTrue(replay.replayed)
+        self.assertFalse(replay.awarded)
+        self.assertEqual(later.snapshot.revision, 2)
+        self.assertEqual(self.inventory.get("hero").count("potion"), 3)
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM quest_inventory_awards "
+                "WHERE request_id='quest-once'"
+            ).fetchone()[0],
+            1,
+        )
+        self.assertEqual(
+            self.awards.verify_integrity(),
+            {"awards": 1, "linked_inventory_mutations": 1},
+        )
+        self.assertFalse(self.db.in_transaction)
+
+
+
 
 if __name__ == "__main__":
     unittest.main()
