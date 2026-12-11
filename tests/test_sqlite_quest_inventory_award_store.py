@@ -430,7 +430,7 @@ class SqliteQuestInventoryAwardStoreTests(unittest.TestCase):
                 "FROM quest_inventory_awards WHERE request_id=?",
                 ("quest-once",),
             ).fetchone(),
-            (42, "potion", 2, self.awards._encode_snapshot(first.snapshot)),
+            (42, "potion", 2, self.inventory._encode_snapshot(first.snapshot)),
         )
         self.assertEqual(
             self.awards.verify_integrity(),
