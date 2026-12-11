@@ -524,5 +524,35 @@ class SqliteAuthorizedCharacterServiceTests(unittest.TestCase):
         )
 
 
+    def test_authorized_character_reads_keep_revocation_after_database_reopen(self):
+        created = self.service.create_with_initial_state(
+            self.owner_token, "Alice"
+        )
+        revoked = self.service.sessions.issue(1)
+        self.assertTrue(self.service.sessions.revoke(revoked))
+
+        self.db.close()
+        reopened_db = sqlite3.connect(
+            self.path, timeout=10, isolation_level=None,
+            check_same_thread=False,
+        )
+        self.addCleanup(reopened_db.close)
+        reopened_service = SqliteAuthorizedCharacterService(
+            reopened_db, ttl_seconds=30, clock=lambda: self.now[0]
+        )
+
+        # The still-active token can read the persisted aggregate after restart.
+        loaded = reopened_service.get_with_initial_state(
+            self.owner_token, created.character.character_id
+        )
+        self.assertEqual(loaded, created)
+
+        # Revocation must survive reconstruction of the authorized domain service.
+        with self.assertRaises(SessionError):
+            reopened_service.get_with_initial_state(
+                revoked, created.character.character_id
+            )
+        self.assertFalse(reopened_db.in_transaction)
+
 if __name__ == "__main__":
     unittest.main()
