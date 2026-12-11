@@ -345,7 +345,8 @@ class SqliteAuthorizedQuestInventoryAwardServiceTests(unittest.TestCase):
             ).fetchone()[0],
             0,
         )
-        self.assertEqual(self.inventory.get(self.owner_token, 101).items, ())
+        # Revocation invalidates the bearer token; inspect the store directly.
+        self.assertEqual(self.service._inventory.get(101).items, ())
         self.assertFalse(self.db.in_transaction)
 
     def test_sqlite_connection_subclass_is_rejected_before_execute_hook(self):
