@@ -125,7 +125,7 @@ class SqliteAuthorizedQuestInventoryAwardServiceTests(unittest.TestCase):
             self.service.grant_once(
                 self.other_token, 101, "foreign-award", 0, 7, "gem", 1
             )
-        self.assertEqual(self.service._inventory.get(101).items, ())
+        self.assertEqual(self.inventory.get(self.owner_token, 101).items, ())
         self.assertEqual(
             self.db.execute("SELECT count(*) FROM quest_inventory_awards").fetchone()[0],
             0,
