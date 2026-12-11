@@ -406,8 +406,11 @@ class SqliteQuestInventoryAwardStore:
             separators=(",", ":"), ensure_ascii=True,
         )
         owns_transaction = not self.db.in_transaction
+        savepoint_name = "quest_inventory_award"
         if owns_transaction:
             self.db.execute("BEGIN IMMEDIATE")
+        else:
+            self.db.execute("SAVEPOINT " + savepoint_name)
         try:
             previous = self.db.execute(
                 """SELECT character_id, expected_inventory_revision,
@@ -435,6 +438,8 @@ class SqliteQuestInventoryAwardStore:
                 )
                 if owns_transaction:
                     self.db.commit()
+                else:
+                    self.db.execute("RELEASE SAVEPOINT " + savepoint_name)
                 return QuestInventoryAward(snapshot, awarded=False, replayed=True)
 
             used = self.db.execute(
@@ -474,14 +479,22 @@ class SqliteQuestInventoryAwardStore:
             )
             if owns_transaction:
                 self.db.commit()
+            else:
+                self.db.execute("RELEASE SAVEPOINT " + savepoint_name)
             return QuestInventoryAward(snapshot, awarded=True, replayed=False)
         except sqlite3.IntegrityError as exc:
             if owns_transaction:
                 self.db.rollback()
+            else:
+                self.db.execute("ROLLBACK TO SAVEPOINT " + savepoint_name)
+                self.db.execute("RELEASE SAVEPOINT " + savepoint_name)
             raise QuestInventoryAwardConflict(
                 "quest reward receipt conflicts with an existing award"
             ) from exc
         except BaseException:
             if owns_transaction:
                 self.db.rollback()
+            else:
+                self.db.execute("ROLLBACK TO SAVEPOINT " + savepoint_name)
+                self.db.execute("RELEASE SAVEPOINT " + savepoint_name)
             raise

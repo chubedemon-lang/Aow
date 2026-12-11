@@ -327,5 +327,49 @@ class SqliteQuestInventoryAwardStoreTests(unittest.TestCase):
         self._assert_constructor_rejects_award_trigger(temporary=True)
 
 
+    def test_nested_award_receipt_failure_rolls_back_inventory_only(self):
+        self.db.execute("CREATE TABLE caller_work (value TEXT NOT NULL)")
+        self.db.execute(
+            """CREATE TRIGGER reject_quest_award_receipt
+               BEFORE INSERT ON quest_inventory_awards
+               WHEN NEW.request_id = 'nested-failure'
+               BEGIN SELECT RAISE(ABORT, 'injected award receipt failure'); END"""
+        )
+
+        self.db.execute("BEGIN IMMEDIATE")
+        self.db.execute("INSERT INTO caller_work(value) VALUES ('keep')")
+        with self.assertRaises(QuestInventoryAwardConflict):
+            self.awards.grant_once(
+                "hero", "nested-failure", 0, 42, "potion", 2
+            )
+
+        # The award savepoint must undo the inventory savepoint that already
+        # released, while leaving unrelated work in the caller transaction.
+        self.assertTrue(self.db.in_transaction)
+        self.assertEqual(self.inventory.get("hero").items, ())
+        self.assertEqual(self.inventory.get("hero").revision, 0)
+        self.assertEqual(
+            self.db.execute("SELECT count(*) FROM inventory_mutations").fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            self.db.execute("SELECT count(*) FROM quest_inventory_awards").fetchone()[0],
+            0,
+        )
+        self.db.commit()
+        self.db.execute("DROP TRIGGER reject_quest_award_receipt")
+        self.assertEqual(
+            self.db.execute("SELECT value FROM caller_work").fetchall(),
+            [("keep",)],
+        )
+        self.assertEqual(self.inventory.verify_integrity()["mutations"], 0)
+        self.assertEqual(
+            self.awards.verify_integrity(),
+            {"awards": 0, "linked_inventory_mutations": 0},
+        )
+        self.assertFalse(self.db.in_transaction)
+
+
+
 if __name__ == "__main__":
     unittest.main()
