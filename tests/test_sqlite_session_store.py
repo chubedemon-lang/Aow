@@ -1340,5 +1340,40 @@ class SqliteSessionStoreTests(unittest.TestCase):
         self.assertEqual(store.ttl_seconds, 60)
         self.assertEqual(self.store.resolve(token), 778)
 
+    def test_revoked_session_stays_invalid_after_store_reopen(self):
+        token = self.store.issue(314)
+        self.assertTrue(self.store.revoke(token))
+        digest = hashlib.sha256(token.encode("ascii")).digest()
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM durable_sessions WHERE token_hash=?",
+                (digest,),
+            ).fetchone()[0],
+            0,
+        )
+
+        self.db.close()
+        reopened = sqlite3.connect(
+            self.path, timeout=10, isolation_level=None
+        )
+        self.addCleanup(reopened.close)
+        self.db = reopened
+        self.store = SqliteSessionStore(
+            reopened, ttl_seconds=60, clock=lambda: self.now
+        )
+
+        with self.assertRaisesRegex(SessionError, "invalid session"):
+            self.store.resolve(token)
+        self.assertEqual(
+            reopened.execute(
+                "SELECT count(*) FROM durable_sessions WHERE token_hash=?",
+                (digest,),
+            ).fetchone()[0],
+            0,
+        )
+        self.assertFalse(reopened.in_transaction)
+
+
+
 if __name__ == "__main__":
     unittest.main()
