@@ -359,5 +359,81 @@ class AuthorizedSyntheticVerticalSliceTests(unittest.TestCase):
         )
 
 
+    def test_combat_victory_award_replays_once_after_database_reopen(self):
+        """Synthetic victory and its quest item award remain independently durable."""
+        bootstrap = self.characters.create_with_initial_state(
+            self.alice.token, "Alice", level=2, experience=17
+        )
+        character_id = bootstrap.character.character_id
+        self.inventory.create(
+            self.alice.token, character_id, capacity=4, max_stack=10
+        )
+
+        combat = SqliteAuthorizedCombatService(
+            self.db, ttl_seconds=300, clock=lambda: self.now[0]
+        )
+        battle = Battle(
+            Fighter(character_id, 20, 7, 2),
+            Fighter(9001, 3, 1, 0),
+            character_id,
+        )
+        combat.create(
+            self.alice.token, character_id, "victory-battle", battle
+        )
+        victory = combat.attack(
+            self.alice.token, character_id, "victory-battle",
+            "victory-turn", 0, character_id,
+        )
+        self.assertEqual(victory.event.winner_id, character_id)
+        self.assertEqual(victory.event.target_hp, 0)
+        self.assertEqual(victory.snapshot.revision, 1)
+
+        award = self.quest_awards.grant_once(
+            self.alice.token, character_id, "victory-battle-quest-award",
+            0, 31, "synthetic-gem", 2,
+        )
+        self.assertTrue(award.awarded)
+        self.assertFalse(award.replayed)
+        self.assertEqual(award.snapshot.count("synthetic-gem"), 2)
+        self.assertEqual(award.snapshot.revision, 1)
+
+        self.db.close()
+        reopened = sqlite3.connect(
+            self.path, timeout=10, isolation_level=None, check_same_thread=False
+        )
+        self.addCleanup(reopened.close)
+        combat_after_restart = SqliteAuthorizedCombatService(
+            reopened, ttl_seconds=300, clock=lambda: self.now[0]
+        )
+        awards_after_restart = SqliteAuthorizedQuestInventoryAwardService(
+            reopened, ttl_seconds=300, clock=lambda: self.now[0]
+        )
+
+        restored_battle = combat_after_restart.get(
+            self.alice.token, character_id, "victory-battle"
+        )
+        replayed_award = awards_after_restart.grant_once(
+            self.alice.token, character_id, "victory-battle-quest-award",
+            0, 31, "synthetic-gem", 2,
+        )
+        self.assertEqual(restored_battle, victory.snapshot)
+        self.assertTrue(replayed_award.replayed)
+        self.assertFalse(replayed_award.awarded)
+        self.assertEqual(replayed_award.snapshot, award.snapshot)
+        self.assertEqual(
+            reopened.execute("SELECT count(*) FROM combat_mutations").fetchone()[0],
+            1,
+        )
+        self.assertEqual(
+            reopened.execute("SELECT count(*) FROM quest_inventory_awards").fetchone()[0],
+            1,
+        )
+        self.assertEqual(
+            reopened.execute("SELECT count(*) FROM inventory_mutations").fetchone()[0],
+            1,
+        )
+        self.assertFalse(reopened.in_transaction)
+
+
 if __name__ == "__main__":
     unittest.main()
