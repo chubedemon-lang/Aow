@@ -50,7 +50,7 @@ class MapTransferCapacityRollbackTests(unittest.TestCase):
                 # The target is full. The entire authorized move must roll back:
                 # source snapshot, source membership and receipts stay unchanged.
                 with self.assertRaises(MapCapacityExceeded):
-                    service.move(owner, 101, "blocked-transfer", 1, 8, 5, 6)
+                    service.move(owner, 101, "blocked-transfer", 1, 7, 5, 6)
 
                 self.assertEqual(
                     service.get_position(owner, 101),
@@ -75,7 +75,7 @@ class MapTransferCapacityRollbackTests(unittest.TestCase):
                 # Once the destination slot is freed, a fresh request succeeds
                 # and transfers the membership exactly once.
                 service.leave(occupant, 202, "free-destination", 1, 8)
-                moved = service.move(owner, 101, "retry-transfer", 1, 8, 5, 6)
+                moved = service.move(owner, 101, "retry-transfer", 1, 7, 5, 6)
                 self.assertFalse(moved.replayed)
                 self.assertEqual(moved.snapshot, MapPosition(8, Position(5, 6), 2))
                 self.assertEqual(service.capacities.members(7), frozenset())
