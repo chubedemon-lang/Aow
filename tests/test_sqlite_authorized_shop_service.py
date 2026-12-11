@@ -451,5 +451,65 @@ class SqliteAuthorizedShopServiceTests(unittest.TestCase):
         self.assertEqual(self.service._shop.verify_integrity()["purchases"], 1)
 
 
+    def test_failed_inventory_mutation_rolls_back_entire_shop_purchase(self):
+        # Fail after the player debit and inventory row update have begun,
+        # but before the inventory audit mutation and shop receipt can commit.
+        self.db.execute(
+            """CREATE TRIGGER fail_shop_inventory_audit
+               BEFORE INSERT ON inventory_mutations
+               WHEN NEW.request_id LIKE 'shop-%'
+               BEGIN
+                   SELECT RAISE(ABORT, 'injected inventory audit failure');
+               END"""
+        )
+
+        with self.assertRaisesRegex(
+            sqlite3.IntegrityError, "injected inventory audit failure"
+        ):
+            self.service.purchase(
+                self.owner_token, 101, "rollback-shop-buy",
+                0, 0, "potion-pack", 2,
+            )
+
+        self.assertFalse(self.db.in_transaction)
+        self.assertEqual(self.players.get("101").currency, 100)
+        self.assertEqual(self.players.get("101").revision, 0)
+        self.assertEqual(self.inventory.get("101").items, ())
+        self.assertEqual(self.inventory.get("101").revision, 0)
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM player_state_mutations "
+                "WHERE request_id LIKE 'shop-%'"
+            ).fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM inventory_mutations "
+                "WHERE request_id LIKE 'shop-%'"
+            ).fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM shop_purchase_receipts"
+            ).fetchone()[0],
+            0,
+        )
+
+        self.db.execute("DROP TRIGGER fail_shop_inventory_audit")
+        committed = self.service.purchase(
+            self.owner_token, 101, "rollback-shop-buy",
+            0, 0, "potion-pack", 2,
+        )
+        self.assertFalse(committed.replayed)
+        self.assertEqual(committed.total, 24)
+        self.assertEqual(committed.player.currency, 76)
+        self.assertEqual(committed.inventory.count("potion"), 2)
+        self.assertEqual(
+            self.service._shop.verify_integrity()["purchases"], 1
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
