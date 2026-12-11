@@ -267,6 +267,87 @@ class SqliteAuthorizedQuestInventoryAwardServiceTests(unittest.TestCase):
             )
 
 
+    def test_revocation_committing_first_prevents_concurrent_quest_award(self):
+        revoke_delete_started = threading.Event()
+        release_revoke = threading.Event()
+        grant_begin_attempted = threading.Event()
+        revoke_outcome = {}
+        grant_outcome = {}
+
+        revoke_db = sqlite3.connect(
+            self.path, timeout=10, isolation_level=None,
+            check_same_thread=False,
+        )
+        revoke_store = SqliteSessionStore(
+            revoke_db, ttl_seconds=30, clock=lambda: self.now[0]
+        )
+
+        def pause_after_revoke_lock(sql):
+            normalized = " ".join(sql.strip().upper().split())
+            if normalized.startswith("DELETE FROM DURABLE_SESSIONS"):
+                revoke_delete_started.set()
+                if not release_revoke.wait(5):
+                    raise TimeoutError("test did not release revocation")
+
+        def observe_grant_begin(sql):
+            if sql.strip().upper() == "BEGIN IMMEDIATE":
+                grant_begin_attempted.set()
+
+        revoke_db.set_trace_callback(pause_after_revoke_lock)
+        self.db.set_trace_callback(observe_grant_begin)
+
+        def revoke():
+            try:
+                revoke_outcome["revoked"] = revoke_store.revoke(
+                    self.owner_token
+                )
+            except BaseException as exc:
+                revoke_outcome["error"] = exc
+
+        def grant():
+            try:
+                grant_outcome["award"] = self.service.grant_once(
+                    self.owner_token, 101, "revoke-wins-award",
+                    0, 11, "gem", 2,
+                )
+            except BaseException as exc:
+                grant_outcome["error"] = exc
+
+        revoke_thread = threading.Thread(target=revoke)
+        grant_thread = threading.Thread(target=grant)
+        revoke_thread.start()
+        try:
+            self.assertTrue(revoke_delete_started.wait(5))
+            grant_thread.start()
+            self.assertTrue(grant_begin_attempted.wait(5))
+            self.assertFalse(grant_outcome)
+        finally:
+            release_revoke.set()
+
+        revoke_thread.join(5)
+        grant_thread.join(5)
+        self.addCleanup(revoke_db.close)
+        self.db.set_trace_callback(None)
+        self.assertFalse(revoke_thread.is_alive())
+        self.assertFalse(grant_thread.is_alive())
+        self.assertNotIn("error", revoke_outcome)
+        self.assertTrue(revoke_outcome["revoked"])
+        self.assertIsInstance(grant_outcome.get("error"), SessionError)
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM quest_inventory_awards"
+            ).fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM inventory_mutations"
+            ).fetchone()[0],
+            0,
+        )
+        self.assertEqual(self.inventory.get(self.owner_token, 101).items, ())
+        self.assertFalse(self.db.in_transaction)
+
     def test_sqlite_connection_subclass_is_rejected_before_execute_hook(self):
         HostileConnection.execute_calls = 0
         connection = sqlite3.connect(
