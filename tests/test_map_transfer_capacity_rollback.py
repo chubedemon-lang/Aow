@@ -66,6 +66,10 @@ class MapTransferCapacityRollbackTests(unittest.TestCase):
                     service.capacities.verify_integrity(),
                     {"members": 2, "configured_maps": 2},
                 )
+                self.assertEqual(
+                    service.positions.verify_integrity(),
+                    {"snapshots": 2, "mutations": 2},
+                )
                 self.assertFalse(db.in_transaction)
 
                 # Once the destination slot is freed, a fresh request succeeds
@@ -79,6 +83,10 @@ class MapTransferCapacityRollbackTests(unittest.TestCase):
                 self.assertEqual(
                     service.capacities.verify_integrity(),
                     {"members": 1, "configured_maps": 2},
+                )
+                self.assertEqual(
+                    service.positions.verify_integrity(),
+                    {"snapshots": 2, "mutations": 4},
                 )
                 self.assertFalse(db.in_transaction)
             finally:
