@@ -145,6 +145,46 @@ class SqliteInventoryStoreTests(unittest.TestCase):
         self.assertEqual(result.snapshot.count("potion"), 3)
         self.assertEqual(result.snapshot.revision, 2)
 
+    def test_nested_mutation_failure_rolls_back_only_its_savepoint(self):
+        self.store.create("hero", max_stack=10)
+        self.db.execute("CREATE TABLE caller_work (value TEXT NOT NULL)")
+        self.db.execute(
+            """CREATE TRIGGER reject_inventory_receipt
+               BEFORE INSERT ON inventory_mutations
+               WHEN NEW.request_id = 'fail-after-snapshot'
+               BEGIN SELECT RAISE(ABORT, 'injected receipt failure'); END"""
+        )
+
+        self.db.execute("BEGIN IMMEDIATE")
+        self.db.execute("INSERT INTO caller_work(value) VALUES ('keep')")
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "injected receipt failure"):
+            self.store.apply(
+                "hero", "fail-after-snapshot", 0, [("potion", 3)]
+            )
+
+        # The caller still owns its transaction, but the failed inventory
+        # operation must not leave item rows or an advanced revision behind.
+        self.assertTrue(self.db.in_transaction)
+        self.assertEqual(self.store.get("hero").items, ())
+        self.assertEqual(self.store.get("hero").revision, 0)
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM inventory_mutations"
+            ).fetchone()[0],
+            0,
+        )
+        self.db.commit()
+
+        self.assertEqual(
+            self.db.execute("SELECT value FROM caller_work").fetchall(),
+            [("keep",)],
+        )
+        # Integrity audit intentionally rejects all triggers; remove the
+        # one-shot fault injector after it has served its purpose.
+        self.db.execute("DROP TRIGGER reject_inventory_receipt")
+        self.assertEqual(self.store.verify_integrity()["mutations"], 0)
+        self.assertFalse(self.db.in_transaction)
+
     def test_duplicate_deltas_are_aggregated_and_order_independent(self):
         self.store.create("hero", max_stack=10)
         result = self.store.apply(
