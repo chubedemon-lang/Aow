@@ -406,6 +406,39 @@ class SqliteQuestInventoryAwardStoreTests(unittest.TestCase):
         self.assertFalse(self.db.in_transaction)
 
 
+    def test_reused_request_id_with_changed_payload_after_reopen_is_rejected(self):
+        first = self.grant()
+        self.db.close()
+
+        self.db = sqlite3.connect(
+            self.path, timeout=10, isolation_level=None
+        )
+        self.inventory = SqliteInventoryStore(self.db)
+        self.awards = SqliteQuestInventoryAwardStore(
+            self.db, self.inventory
+        )
+
+        with self.assertRaises(QuestInventoryAwardConflict):
+            self.awards.grant_once(
+                "hero", "quest-once", 0, 43, "potion", 2
+            )
+
+        self.assertEqual(self.inventory.get("hero"), first.snapshot)
+        self.assertEqual(
+            self.db.execute(
+                "SELECT quest_id, item_id, quantity, result_json "
+                "FROM quest_inventory_awards WHERE request_id=?",
+                ("quest-once",),
+            ).fetchone(),
+            (42, "potion", 2, self.awards._encode_snapshot(first.snapshot)),
+        )
+        self.assertEqual(
+            self.awards.verify_integrity(),
+            {"awards": 1, "linked_inventory_mutations": 1},
+        )
+        self.assertFalse(self.db.in_transaction)
+
+
 
 
 if __name__ == "__main__":
