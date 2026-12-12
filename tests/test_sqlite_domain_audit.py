@@ -91,6 +91,23 @@ class SqliteDomainAuditTests(unittest.TestCase):
             inspect_domain_database(self.path)
         self.assertEqual(self.path.read_bytes(), before)
 
+    def test_rejects_domain_index_collation_tampering_without_modifying_file(self):
+        connection = sqlite3.connect(self.path)
+        connection.execute("DROP INDEX inventory_mutations_character")
+        connection.execute(
+            "CREATE INDEX inventory_mutations_character "
+            "ON inventory_mutations(character_id COLLATE NOCASE, result_revision)"
+        )
+        connection.commit()
+        connection.close()
+
+        before = self.path.read_bytes()
+        with self.assertRaisesRegex(
+            DomainAuditError, "required domain index key layout is invalid"
+        ):
+            inspect_domain_database(self.path)
+        self.assertEqual(self.path.read_bytes(), before)
+
     def test_audits_all_existing_domain_stores(self):
         result = inspect_domain_database(self.path)
         self.assertEqual(result["status"], "ok")
