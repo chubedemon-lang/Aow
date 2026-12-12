@@ -10,6 +10,7 @@ from server.combat import Battle, Fighter
 from server.sessions import SessionError
 from server.sqlite_map_position_store import (
     MapPositionNotFound,
+    MapPositionOperationConflict,
     MapPositionRevisionConflict,
 )
 from server.sqlite_player_state_store import PlayerNotFound
@@ -715,6 +716,68 @@ class AuthorizedSyntheticVerticalSliceTests(unittest.TestCase):
         )
         self.assertFalse(self.db.in_transaction)
         self.assertFalse(second_db.in_transaction)
+
+
+    def test_map_move_receipt_replays_after_database_reopen(self):
+        """An exact retry after restart returns the durable result only once."""
+        bootstrap = self.characters.create_with_initial_state(
+            self.alice.token, "Alice", level=2, experience=17
+        )
+        character_id = bootstrap.character.character_id
+        self.maps.enter(
+            self.alice.token, character_id, "restart-enter", 0, 7, 10, 10
+        )
+        committed = self.maps.move(
+            self.alice.token, character_id, "restart-move", 1, 7, 12, 10
+        )
+        self.assertFalse(committed.replayed)
+        self.assertEqual(committed.snapshot.revision, 2)
+
+        # Reopen the same durable database and rebuild the service facade.
+        self.db.close()
+        self.db = sqlite3.connect(
+            self.path, timeout=10, isolation_level=None,
+            check_same_thread=False,
+        )
+        self.addCleanup(self.db.close)
+        self.db.execute("PRAGMA foreign_keys = ON")
+        self.maps = SqliteAuthorizedMapService(
+            self.db, ttl_seconds=300, clock=lambda: self.now[0]
+        )
+
+        replay = self.maps.move(
+            self.alice.token, character_id, "restart-move", 1, 7, 12, 10
+        )
+        self.assertTrue(replay.replayed)
+        self.assertEqual(replay.snapshot, committed.snapshot)
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM map_position_mutations "
+                "WHERE character_id = ? AND request_id = ?",
+                (str(character_id), "restart-move"),
+            ).fetchone()[0],
+            1,
+        )
+        self.assertEqual(
+            self.maps.get_position(self.alice.token, character_id),
+            committed.snapshot,
+        )
+        self.assertFalse(self.db.in_transaction)
+
+        with self.assertRaises(MapPositionOperationConflict):
+            self.maps.move(
+                self.alice.token, character_id, "restart-move",
+                1, 7, 13, 10,
+            )
+        self.assertFalse(self.db.in_transaction)
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM map_position_mutations "
+                "WHERE character_id = ? AND request_id = ?",
+                (str(character_id), "restart-move"),
+            ).fetchone()[0],
+            1,
+        )
 
 if __name__ == "__main__":
     unittest.main()
