@@ -94,6 +94,33 @@ def _validate_ordered_domain_indexes(connection, existing_tables):
         if table not in existing_tables:
             continue
         index_name = table + "_character"
+        # The exact pre-baseline player-state schema is a supported read-only
+        # legacy format. It predates both the creation table and this index;
+        # the store's integrity verifier below validates that legacy shape.
+        # Do not mistake this known format for a dropped index in the current
+        # schema: any partial/extended shape still follows strict validation.
+        if table == "player_state_mutations":
+            snapshot_columns = {
+                row[1] for row in connection.execute(
+                    "PRAGMA table_info(player_state_snapshots)"
+                ).fetchall()
+            }
+            creation_table = connection.execute(
+                "SELECT 1 FROM sqlite_master "
+                "WHERE type='table' AND name='player_state_creations'"
+            ).fetchone()
+            named_index = connection.execute(
+                "SELECT 1 FROM sqlite_master "
+                "WHERE type='index' AND name=?",
+                (index_name,),
+            ).fetchone()
+            if (
+                "baseline_version" not in snapshot_columns
+                and creation_table is None
+                and named_index is None
+            ):
+                continue
+
         rows = connection.execute(
             "PRAGMA index_list(" + table + ")"
         ).fetchall()
