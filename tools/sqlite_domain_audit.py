@@ -74,6 +74,11 @@ def _open_read_only(database):
         connection.execute("PRAGMA foreign_keys = ON")
         if connection.execute("PRAGMA foreign_keys").fetchone() != (1,):
             raise DomainAuditError("SQLite foreign-key enforcement is unavailable")
+        # Do not allow schema expressions to invoke non-innocuous functions
+        # during this read-only audit. Keep this connection policy explicit.
+        connection.execute("PRAGMA trusted_schema = OFF")
+        if connection.execute("PRAGMA trusted_schema").fetchone() != (0,):
+            raise DomainAuditError("SQLite trusted-schema isolation is unavailable")
         connection.execute("PRAGMA query_only = ON")
         return connection
     except DomainAuditError:
