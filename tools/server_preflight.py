@@ -260,6 +260,23 @@ def inspect_synthetic_database(database):
         if missing_tables:
             raise PreflightError("required synthetic tables are missing")
 
+        # Domain triggers can change writes behind the service layer. The
+        # preflight contract is intentionally strict and read-only: operators
+        # must review schema extensions rather than silently accept them.
+        protected_tables = sorted(set(REQUIRED_COLUMNS) & tables)
+        if protected_tables:
+            placeholders = ",".join("?" for _ in protected_tables)
+            unexpected_triggers = connection.execute(
+                "SELECT name FROM sqlite_master "
+                "WHERE type='trigger' AND tbl_name IN (" + placeholders + ") "
+                "ORDER BY name",
+                protected_tables,
+            ).fetchall()
+            if unexpected_triggers:
+                raise PreflightError(
+                    "unexpected triggers are attached to synthetic tables"
+                )
+
         for table, expected in REQUIRED_COLUMN_DEFINITIONS.items():
             quoted_table = _quote_identifier(table)
             rows = connection.execute(
