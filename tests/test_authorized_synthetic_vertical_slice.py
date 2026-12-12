@@ -412,11 +412,18 @@ class AuthorizedSyntheticVerticalSliceTests(unittest.TestCase):
         restored_battle = combat_after_restart.get(
             self.alice.token, character_id, "victory-battle"
         )
+        replayed_victory = combat_after_restart.attack(
+            self.alice.token, character_id, "victory-battle",
+            "victory-turn", 0, character_id,
+        )
         replayed_award = awards_after_restart.grant_once(
             self.alice.token, character_id, "victory-battle-quest-award",
             0, 31, "synthetic-gem", 2,
         )
         self.assertEqual(restored_battle, victory.snapshot)
+        self.assertTrue(replayed_victory.replayed)
+        self.assertEqual(replayed_victory.event, victory.event)
+        self.assertEqual(replayed_victory.snapshot, victory.snapshot)
         self.assertTrue(replayed_award.replayed)
         self.assertFalse(replayed_award.awarded)
         self.assertEqual(replayed_award.snapshot, award.snapshot)
