@@ -7,6 +7,8 @@ import unittest
 from server.combat import Battle, Fighter
 from server.sessions import SessionError
 from server.sqlite_map_position_store import MapPositionNotFound
+from server.sqlite_player_state_store import PlayerNotFound
+from server.sqlite_inventory_store import InventoryNotFound
 from server.sqlite_authorized_combat_service import SqliteAuthorizedCombatService
 from server.sqlite_account_auth_service import SqliteAccountAuthService
 from server.sqlite_authorized_character_service import SqliteAuthorizedCharacterService
@@ -557,6 +559,95 @@ class AuthorizedSyntheticVerticalSliceTests(unittest.TestCase):
             1,
         )
 
+
+
+
+    def test_player_bootstrap_fails_closed_when_player_state_is_missing(self):
+        """A missing durable progression snapshot must not yield partial bootstrap."""
+        bootstrap = self.characters.create_with_initial_state(
+            self.alice.token, "Alice", level=2, experience=17
+        )
+        character_id = bootstrap.character.character_id
+        self.inventory.create(
+            self.alice.token, character_id, capacity=4, max_stack=10
+        )
+        self.db.execute(
+            "DELETE FROM player_state_snapshots WHERE character_id = ?",
+            (str(character_id),),
+        )
+
+        service = SqliteAuthorizedPlayerBootstrapService(
+            self.db, ttl_seconds=300, clock=lambda: self.now[0]
+        )
+        with self.assertRaises(PlayerNotFound):
+            service.get_snapshot(self.alice.token, character_id)
+
+        self.assertFalse(self.db.in_transaction)
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM player_state_snapshots WHERE character_id = ?",
+                (str(character_id),),
+            ).fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM characters WHERE id = ?",
+                (character_id,),
+            ).fetchone()[0],
+            1,
+        )
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM inventory_snapshots WHERE character_id = ?",
+                (str(character_id),),
+            ).fetchone()[0],
+            1,
+        )
+
+
+    def test_player_bootstrap_fails_closed_when_inventory_is_missing(self):
+        """A missing inventory must not be silently recreated by a read."""
+        bootstrap = self.characters.create_with_initial_state(
+            self.alice.token, "Alice", level=2, experience=17
+        )
+        character_id = bootstrap.character.character_id
+        self.inventory.create(
+            self.alice.token, character_id, capacity=4, max_stack=10
+        )
+        self.db.execute(
+            "DELETE FROM inventory_snapshots WHERE character_id = ?",
+            (str(character_id),),
+        )
+
+        service = SqliteAuthorizedPlayerBootstrapService(
+            self.db, ttl_seconds=300, clock=lambda: self.now[0]
+        )
+        with self.assertRaises(InventoryNotFound):
+            service.get_snapshot(self.alice.token, character_id)
+
+        self.assertFalse(self.db.in_transaction)
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM inventory_snapshots WHERE character_id = ?",
+                (str(character_id),),
+            ).fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM characters WHERE id = ?",
+                (character_id,),
+            ).fetchone()[0],
+            1,
+        )
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM player_state_snapshots WHERE character_id = ?",
+                (str(character_id),),
+            ).fetchone()[0],
+            1,
+        )
 
 if __name__ == "__main__":
     unittest.main()
