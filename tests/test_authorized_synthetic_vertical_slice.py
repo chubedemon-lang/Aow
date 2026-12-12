@@ -442,5 +442,34 @@ class AuthorizedSyntheticVerticalSliceTests(unittest.TestCase):
         self.assertFalse(reopened.in_transaction)
 
 
+    def test_player_bootstrap_rejects_revoked_session_after_database_reopen(self):
+        """A persisted player snapshot must not revive a revoked bearer session."""
+        bootstrap = self.characters.create_with_initial_state(
+            self.alice.token, "Alice", level=2, experience=17
+        )
+        character_id = bootstrap.character.character_id
+        self.inventory.create(
+            self.alice.token, character_id, capacity=4, max_stack=10
+        )
+        before = SqliteAuthorizedPlayerBootstrapService(
+            self.db, ttl_seconds=300, clock=lambda: self.now[0]
+        ).get_snapshot(self.alice.token, character_id)
+        self.assertEqual(before.character.character_id, character_id)
+
+        self.assertTrue(self.auth.sessions.revoke(self.alice.token))
+        self.db.close()
+        reopened = sqlite3.connect(
+            self.path, timeout=10, isolation_level=None, check_same_thread=False
+        )
+        self.addCleanup(reopened.close)
+        restored_service = SqliteAuthorizedPlayerBootstrapService(
+            reopened, ttl_seconds=300, clock=lambda: self.now[0]
+        )
+
+        with self.assertRaises(SessionError):
+            restored_service.get_snapshot(self.alice.token, character_id)
+        self.assertFalse(reopened.in_transaction)
+
+
 if __name__ == "__main__":
     unittest.main()
