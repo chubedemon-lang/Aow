@@ -141,6 +141,40 @@ class SyntheticDatabasePreflightTests(unittest.TestCase):
         with self.assertRaisesRegex(PreflightError, "unique constraints"):
             inspect_synthetic_database(database)
 
+    def test_rejects_partial_unique_indexes_as_required_constraints(self):
+        database = Path(self.temp.name) / "partial_unique_indexes.sqlite3"
+        self._create_schema_variant(database, unique=False)
+        with sqlite3.connect(database) as connection:
+            connection.executescript(
+                """
+                CREATE UNIQUE INDEX partial_accounts_username
+                    ON accounts(username) WHERE username <> '';
+                CREATE UNIQUE INDEX partial_characters_account
+                    ON characters(account_id) WHERE account_id > 0;
+                """
+            )
+        before = database.read_bytes()
+        with self.assertRaisesRegex(PreflightError, "unique constraints"):
+            inspect_synthetic_database(database)
+        self.assertEqual(database.read_bytes(), before)
+
+    def test_rejects_expression_unique_indexes_as_required_constraints(self):
+        database = Path(self.temp.name) / "expression_unique_indexes.sqlite3"
+        self._create_schema_variant(database, unique=False)
+        with sqlite3.connect(database) as connection:
+            connection.executescript(
+                """
+                CREATE UNIQUE INDEX expression_accounts_username
+                    ON accounts(lower(username));
+                CREATE UNIQUE INDEX expression_characters_account
+                    ON characters(account_id + 0);
+                """
+            )
+        before = database.read_bytes()
+        with self.assertRaisesRegex(PreflightError, "unique constraints"):
+            inspect_synthetic_database(database)
+        self.assertEqual(database.read_bytes(), before)
+
     def test_rejects_missing_foreign_key_constraints(self):
         database = Path(self.temp.name) / "missing_foreign_keys.sqlite3"
         self._create_schema_variant(database, foreign_keys=False)
