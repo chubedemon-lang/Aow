@@ -48,6 +48,38 @@ _STORE_SPECS = (
     ),
 )
 
+# Triggers attached to domain tables can silently alter writes made by another
+# process. The audit is intentionally strict: operators must review and remove
+# such schema extensions before this database is accepted for synthetic use.
+_DOMAIN_TABLES = frozenset().union(
+    *(required for _name, _store_type, required in _STORE_SPECS),
+    {
+        "shop_purchase_receipts",
+        "player_state_snapshots",
+        "player_state_mutations",
+        "inventory_snapshots",
+        "inventory_items",
+        "inventory_mutations",
+    },
+)
+
+
+def _reject_domain_triggers(connection, existing_tables):
+    protected = sorted(_DOMAIN_TABLES & existing_tables)
+    if not protected:
+        return
+    placeholders = ",".join("?" for _ in protected)
+    rows = connection.execute(
+        "SELECT name FROM sqlite_master "
+        "WHERE type='trigger' AND tbl_name IN (" + placeholders + ") "
+        "ORDER BY name",
+        protected,
+    ).fetchall()
+    if rows:
+        raise DomainAuditError(
+            "unexpected triggers are attached to audited domain tables"
+        )
+
 
 def _open_read_only(database):
     raw_path = str(database)
@@ -116,6 +148,10 @@ def inspect_domain_database(database):
                 "SELECT name FROM sqlite_master WHERE type='table'"
             )
         }
+
+        # Reject schema extensions that could silently mutate domain rows
+        # during writes performed by another connection or service.
+        _reject_domain_triggers(connection, tables)
 
         # The quest- prefix is reserved by SqliteQuestInventoryAwardStore.
         # If such an inventory mutation exists, its award table must exist too.
