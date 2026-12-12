@@ -65,6 +65,9 @@ class SqliteDomainAuditTests(unittest.TestCase):
                 connection.execute("PRAGMA foreign_keys").fetchone(), (1,)
             )
             self.assertEqual(
+                connection.execute("PRAGMA trusted_schema").fetchone(), (0,)
+            )
+            self.assertEqual(
                 connection.execute("PRAGMA query_only").fetchone(), (1,)
             )
         finally:
