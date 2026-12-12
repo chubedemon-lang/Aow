@@ -3,10 +3,15 @@ import os
 import sqlite3
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 
 from server.combat import Battle, Fighter
 from server.sessions import SessionError
-from server.sqlite_map_position_store import MapPositionNotFound
+from server.sqlite_map_position_store import (
+    MapPositionNotFound,
+    MapPositionRevisionConflict,
+)
 from server.sqlite_player_state_store import PlayerNotFound
 from server.sqlite_inventory_store import InventoryNotFound
 from server.sqlite_authorized_combat_service import SqliteAuthorizedCombatService
@@ -648,6 +653,68 @@ class AuthorizedSyntheticVerticalSliceTests(unittest.TestCase):
             ).fetchone()[0],
             1,
         )
+
+
+    def test_concurrent_map_moves_with_same_revision_commit_once(self):
+        """Two connections racing one revision cannot both advance the map."""
+        bootstrap = self.characters.create_with_initial_state(
+            self.alice.token, "Alice", level=2, experience=17
+        )
+        character_id = bootstrap.character.character_id
+        self.maps.enter(
+            self.alice.token, character_id, "race-enter", 0, 7, 10, 10
+        )
+
+        second_db = sqlite3.connect(
+            self.path, timeout=10, isolation_level=None,
+            check_same_thread=False,
+        )
+        second_db.execute("PRAGMA foreign_keys = ON")
+        second_maps = SqliteAuthorizedMapService(
+            second_db, ttl_seconds=300, clock=lambda: self.now[0]
+        )
+        self.addCleanup(second_db.close)
+
+        barrier = Barrier(2)
+
+        def move(service, request_id, x, y):
+            barrier.wait(timeout=5)
+            return service.move(
+                self.alice.token, character_id, request_id, 1, 7, x, y
+            )
+
+        outcomes = []
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = (
+                pool.submit(move, self.maps, "race-left", 11, 10),
+                pool.submit(move, second_maps, "race-right", 10, 11),
+            )
+            for future in futures:
+                try:
+                    outcomes.append(("committed", future.result(timeout=15)))
+                except MapPositionRevisionConflict:
+                    outcomes.append(("conflict", None))
+
+        self.assertEqual(
+            sorted(kind for kind, _ in outcomes),
+            ["committed", "conflict"],
+        )
+        persisted = self.maps.get_position(self.alice.token, character_id)
+        self.assertEqual(persisted.revision, 2)
+        self.assertIn(
+            (persisted.position.x, persisted.position.y),
+            ((11, 10), (10, 11)),
+        )
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM map_position_mutations "
+                "WHERE character_id = ?",
+                (str(character_id),),
+            ).fetchone()[0],
+            2,
+        )
+        self.assertFalse(self.db.in_transaction)
+        self.assertFalse(second_db.in_transaction)
 
 if __name__ == "__main__":
     unittest.main()
