@@ -216,6 +216,22 @@ class SyntheticDatabasePreflightTests(unittest.TestCase):
         self.assertFalse(result["apk_compatible"])
         self.assertFalse(result["production_ready"])
 
+    def test_rejects_trigger_tampering_without_modifying_database(self):
+        with sqlite3.connect(self.database) as connection:
+            connection.execute(
+                "CREATE TRIGGER injected_inventory_trigger "
+                "BEFORE UPDATE ON inventory "
+                "BEGIN SELECT RAISE(ABORT, 'unexpected trigger'); END"
+            )
+
+        before = self.database.read_bytes()
+        with self.assertRaisesRegex(
+            PreflightError,
+            "unexpected triggers are attached to synthetic tables",
+        ):
+            inspect_synthetic_database(self.database)
+        self.assertEqual(self.database.read_bytes(), before)
+
     def test_database_inspection_does_not_create_or_mutate_schema(self):
         before = self.database.read_bytes()
         inspect_synthetic_database(self.database)
