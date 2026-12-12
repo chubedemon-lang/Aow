@@ -73,6 +73,24 @@ class SqliteDomainAuditTests(unittest.TestCase):
         finally:
             connection.close()
 
+    def test_domain_trigger_tampering_fails_closed_without_modifying_file(self):
+        connection = sqlite3.connect(self.path)
+        connection.execute(
+            "CREATE TRIGGER injected_inventory_trigger "
+            "BEFORE UPDATE ON inventory_snapshots "
+            "BEGIN SELECT RAISE(ABORT, 'unexpected trigger'); END"
+        )
+        connection.commit()
+        connection.close()
+
+        before = self.path.read_bytes()
+        with self.assertRaisesRegex(
+            DomainAuditError,
+            "unexpected triggers are attached to audited domain tables",
+        ):
+            inspect_domain_database(self.path)
+        self.assertEqual(self.path.read_bytes(), before)
+
     def test_audits_all_existing_domain_stores(self):
         result = inspect_domain_database(self.path)
         self.assertEqual(result["status"], "ok")
