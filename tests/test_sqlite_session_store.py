@@ -239,6 +239,29 @@ class SqliteSessionStoreTests(unittest.TestCase):
         with self.assertRaises(SessionError):
             self.store.resolve(token)
 
+    def test_expired_session_stays_expired_after_store_reopen(self):
+        token = self.store.issue(46)
+        self.now += 60
+
+        self.db.close()
+        reopened = sqlite3.connect(
+            self.path, timeout=10, isolation_level=None
+        )
+        self.addCleanup(reopened.close)
+        store = SqliteSessionStore(
+            reopened, ttl_seconds=60, clock=lambda: self.now
+        )
+
+        with self.assertRaisesRegex(SessionError, "expired"):
+            store.resolve(token)
+        self.assertFalse(reopened.in_transaction)
+        self.assertEqual(
+            reopened.execute(
+                "SELECT count(*) FROM durable_sessions"
+            ).fetchone()[0],
+            0,
+        )
+
     def test_session_survives_store_reopen(self):
         token = self.store.issue(12)
         self.db.close()
