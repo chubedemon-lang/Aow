@@ -8,6 +8,7 @@ from threading import Barrier
 
 from server.combat import Battle, Fighter
 from server.sessions import SessionError
+from server.sqlite_session_store import SqliteSessionStore
 from server.sqlite_map_position_store import (
     MapPositionNotFound,
     MapPositionOperationConflict,
@@ -778,6 +779,81 @@ class AuthorizedSyntheticVerticalSliceTests(unittest.TestCase):
             ).fetchone()[0],
             1,
         )
+
+
+    def test_session_revocation_serializes_with_concurrent_map_movement(self):
+        """A movement either commits before revocation or is rejected after it."""
+        bootstrap = self.characters.create_with_initial_state(
+            self.alice.token, "Alice", level=2, experience=17
+        )
+        character_id = bootstrap.character.character_id
+        self.maps.enter(
+            self.alice.token, character_id, "revoke-race-enter", 0, 7, 10, 10
+        )
+
+        second_db = sqlite3.connect(
+            self.path, timeout=10, isolation_level=None,
+            check_same_thread=False,
+        )
+        second_db.execute("PRAGMA foreign_keys = ON")
+        second_sessions = SqliteSessionStore(
+            second_db, ttl_seconds=300, clock=lambda: self.now[0]
+        )
+        self.addCleanup(second_db.close)
+
+        barrier = Barrier(2)
+
+        def move():
+            barrier.wait(timeout=5)
+            try:
+                result = self.maps.move(
+                    self.alice.token, character_id, "revoke-race-move",
+                    1, 7, 11, 10,
+                )
+                return ("committed", result)
+            except SessionError:
+                return ("revoked", None)
+
+        def revoke():
+            barrier.wait(timeout=5)
+            return second_sessions.revoke(self.alice.token)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            move_future = pool.submit(move)
+            revoke_future = pool.submit(revoke)
+            movement_outcome = move_future.result(timeout=20)
+            self.assertTrue(revoke_future.result(timeout=20))
+
+        # BEGIN IMMEDIATE gives the two operations a serial order: movement may
+        # commit first, or revocation may win and reject movement. There is no
+        # valid outcome in which a protected mutation commits after revocation.
+        persisted = self.maps.positions.get(str(character_id))
+        if movement_outcome[0] == "committed":
+            self.assertEqual(persisted.revision, 2)
+            self.assertEqual(
+                (persisted.position.x, persisted.position.y), (11, 10)
+            )
+        else:
+            self.assertEqual(movement_outcome[0], "revoked")
+            self.assertEqual(persisted.revision, 1)
+            self.assertEqual(
+                (persisted.position.x, persisted.position.y), (10, 10)
+            )
+
+        with self.assertRaises(SessionError):
+            self.maps.move(
+                self.alice.token, character_id, "post-revoke-move",
+                persisted.revision, 7, 12, 10,
+            )
+        mutation_count = self.db.execute(
+            "SELECT count(*) FROM map_position_mutations WHERE character_id=?",
+            (str(character_id),),
+        ).fetchone()[0]
+        self.assertEqual(
+            mutation_count, 2 if movement_outcome[0] == "committed" else 1
+        )
+        self.assertFalse(self.db.in_transaction)
+        self.assertFalse(second_db.in_transaction)
 
 if __name__ == "__main__":
     unittest.main()
