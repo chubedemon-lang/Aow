@@ -507,7 +507,7 @@ class AuthorizedSyntheticVerticalSliceTests(unittest.TestCase):
         )
         self.assertEqual(
             self.db.execute(
-                "SELECT count(*) FROM inventories WHERE character_id = ?",
+                "SELECT count(*) FROM inventory_snapshots WHERE character_id = ?",
                 (character_id,),
             ).fetchone()[0],
             1,
