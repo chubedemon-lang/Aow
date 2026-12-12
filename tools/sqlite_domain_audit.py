@@ -81,6 +81,70 @@ def _reject_domain_triggers(connection, existing_tables):
         )
 
 
+_REQUIRED_ORDERED_INDEXES = {
+    "inventory_mutations": ("character_id", "result_revision"),
+    "player_state_mutations": ("character_id", "result_revision"),
+    "map_position_mutations": ("character_id", "result_revision"),
+}
+
+
+def _validate_ordered_domain_indexes(connection, existing_tables):
+    """Validate the complete key-column contract, including collation/order."""
+    for table, expected_columns in _REQUIRED_ORDERED_INDEXES.items():
+        if table not in existing_tables:
+            continue
+        index_name = table + "_character"
+        # The exact pre-baseline player-state schema is a supported read-only
+        # legacy format. It predates both the creation table and this index;
+        # the store's integrity verifier below validates that legacy shape.
+        # Do not mistake this known format for a dropped index in the current
+        # schema: any partial/extended shape still follows strict validation.
+        if table == "player_state_mutations":
+            snapshot_columns = {
+                row[1] for row in connection.execute(
+                    "PRAGMA table_info(player_state_snapshots)"
+                ).fetchall()
+            }
+            creation_table = connection.execute(
+                "SELECT 1 FROM sqlite_master "
+                "WHERE type='table' AND name='player_state_creations'"
+            ).fetchone()
+            named_index = connection.execute(
+                "SELECT 1 FROM sqlite_master "
+                "WHERE type='index' AND name=?",
+                (index_name,),
+            ).fetchone()
+            if (
+                "baseline_version" not in snapshot_columns
+                and creation_table is None
+                and named_index is None
+            ):
+                continue
+
+        rows = connection.execute(
+            "PRAGMA index_list(" + table + ")"
+        ).fetchall()
+        matches = [row for row in rows if row[1] == index_name]
+        if (len(matches) != 1 or int(matches[0][2]) != 0
+                or matches[0][3] != "c"
+                or (len(matches[0]) > 4 and int(matches[0][4]) != 0)):
+            raise DomainAuditError("required domain index contract is invalid")
+        quoted = '"' + index_name.replace('"', '""') + '"'
+        key_rows = [
+            row for row in connection.execute(
+                "PRAGMA index_xinfo(" + quoted + ")"
+            ).fetchall()
+            if int(row[5]) == 1
+        ]
+        actual = tuple(
+            (row[2], int(row[3]), str(row[4]).upper())
+            for row in key_rows
+        )
+        expected = tuple((column, 0, "BINARY") for column in expected_columns)
+        if actual != expected:
+            raise DomainAuditError("required domain index key layout is invalid")
+
+
 def _open_read_only(database):
     raw_path = str(database)
     if raw_path == ":memory:":
@@ -148,6 +212,8 @@ def inspect_domain_database(database):
                 "SELECT name FROM sqlite_master WHERE type='table'"
             )
         }
+
+        _validate_ordered_domain_indexes(connection, tables)
 
         # Reject schema extensions that could silently mutate domain rows
         # during writes performed by another connection or service.
