@@ -471,5 +471,48 @@ class AuthorizedSyntheticVerticalSliceTests(unittest.TestCase):
         self.assertFalse(reopened.in_transaction)
 
 
+    def test_player_bootstrap_fails_closed_when_wallet_snapshot_is_missing(self):
+        """A partial player state must not be returned as a successful bootstrap."""
+        bootstrap = self.characters.create_with_initial_state(
+            self.alice.token, "Alice", level=2, experience=17
+        )
+        character_id = bootstrap.character.character_id
+        self.inventory.create(
+            self.alice.token, character_id, capacity=4, max_stack=10
+        )
+        self.db.execute(
+            "DELETE FROM wallets WHERE character_id = ?", (character_id,)
+        )
+
+        service = SqliteAuthorizedPlayerBootstrapService(
+            self.db, ttl_seconds=300, clock=lambda: self.now[0]
+        )
+        with self.assertRaisesRegex(SessionError, "wallet unavailable"):
+            service.get_snapshot(self.alice.token, character_id)
+
+        self.assertFalse(self.db.in_transaction)
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM wallets WHERE character_id = ?",
+                (character_id,),
+            ).fetchone()[0],
+            0,
+        )
+        # The failed read is non-mutating: the character and inventory remain.
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM characters WHERE id = ?", (character_id,)
+            ).fetchone()[0],
+            1,
+        )
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM inventory_snapshots WHERE character_id = ?",
+                (character_id,),
+            ).fetchone()[0],
+            1,
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
