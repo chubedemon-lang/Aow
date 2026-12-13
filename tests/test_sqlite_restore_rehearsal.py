@@ -182,6 +182,32 @@ class SqliteRestoreRehearsalTests(unittest.TestCase):
         self.assertEqual(destination.read_bytes(), b"created-concurrently")
         self.assertEqual(list(self.root.glob(".raced.sqlite3.*.restore.tmp")), [])
 
+    def test_post_publication_temp_cleanup_failure_preserves_verified_destination(self):
+        original_unlink = Path.unlink
+        failed = {"once": False}
+
+        def fail_first_temp_unlink(path, *args, **kwargs):
+            if path.name.endswith(".restore.tmp") and not failed["once"]:
+                failed["once"] = True
+                raise OSError("simulated interruption after publication")
+            return original_unlink(path, *args, **kwargs)
+
+        with patch.object(Path, "unlink", new=fail_first_temp_unlink):
+            with self.assertRaisesRegex(
+                RestoreRehearsalError, "verified restore was published"
+            ):
+                rehearse_restore(self.backup, self.restored)
+
+        self.assertTrue(failed["once"])
+        self.assertTrue(self.restored.exists())
+        with sqlite3.connect(self.restored) as connection:
+            self.assertEqual(connection.execute("PRAGMA quick_check").fetchone(), ("ok",))
+            self.assertEqual(
+                connection.execute("SELECT name FROM characters").fetchone(),
+                ("synthetic-hero",),
+            )
+        self.assertEqual(list(self.root.glob(".restored.sqlite3.*.restore.tmp")), [])
+
     def test_cli_emits_aggregate_metadata_only(self):
         output = StringIO()
         with redirect_stdout(output):
