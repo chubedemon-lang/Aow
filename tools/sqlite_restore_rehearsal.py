@@ -41,27 +41,6 @@ class RestoreReport:
     schema_checks: dict
 
 
-def _read_table_names(path):
-    connection = None
-    try:
-        connection = sqlite3.connect(
-            path.as_uri() + "?mode=ro", uri=True, timeout=10,
-            isolation_level=None,
-        )
-        connection.execute("PRAGMA trusted_schema = OFF")
-        connection.execute("PRAGMA query_only = ON")
-        return {
-            row[0] for row in connection.execute(
-                "SELECT name FROM sqlite_master WHERE type='table'"
-            )
-        }
-    except (OSError, sqlite3.Error, ValueError) as exc:
-        raise RestoreRehearsalError("restored database cannot be inspected") from exc
-    finally:
-        if connection is not None:
-            connection.close()
-
-
 def _audit_restored_database(path, tables):
     """Run only applicable, read-only audits; reject partial known schemas."""
     base_present = REQUIRED_COLUMNS.keys() & tables
@@ -98,8 +77,7 @@ def rehearse_restore(source, destination):
         destination_path = _destination_path(destination)
         if source_path == destination_path:
             raise RestoreRehearsalError("source and destination must differ")
-        # Reject hard-link aliases and validate the input before creating output.
-        source_stat = source_path.stat()
+        # Validate the input before creating output.
         if destination_path.exists():
             raise RestoreRehearsalError("destination already exists")
         verify_backup(source_path)
