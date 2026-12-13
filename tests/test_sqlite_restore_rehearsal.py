@@ -1,6 +1,5 @@
 """Safety and recovery tests for the SQLite restore rehearsal."""
 import json
-import os
 import sqlite3
 import tempfile
 import unittest
