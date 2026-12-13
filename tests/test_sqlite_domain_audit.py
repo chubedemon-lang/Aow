@@ -142,6 +142,29 @@ class SqliteDomainAuditTests(unittest.TestCase):
             inspect_domain_database(self.path)
         self.assertEqual(self.path.read_bytes(), before)
 
+    def test_rejects_trigger_on_optional_quest_award_keys_without_modifying_file(self):
+        connection = sqlite3.connect(self.path)
+        connection.execute(
+            "CREATE TABLE quest_award_keys ("
+            "player_id TEXT, quest_id INTEGER, item_id TEXT, "
+            "request_id TEXT, quantity INTEGER)"
+        )
+        connection.execute(
+            "CREATE TRIGGER injected_quest_award_key_trigger "
+            "BEFORE UPDATE ON quest_award_keys "
+            "BEGIN SELECT RAISE(ABORT, 'unexpected trigger'); END"
+        )
+        connection.commit()
+        connection.close()
+
+        before = self.path.read_bytes()
+        with self.assertRaisesRegex(
+            DomainAuditError,
+            "unexpected triggers are attached to audited domain tables",
+        ):
+            inspect_domain_database(self.path)
+        self.assertEqual(self.path.read_bytes(), before)
+
     def test_rejects_trigger_on_inventory_creation_table_without_modifying_file(self):
         connection = sqlite3.connect(self.path)
         connection.execute(

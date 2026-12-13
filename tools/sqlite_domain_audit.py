@@ -55,6 +55,9 @@ _DOMAIN_TABLES = frozenset().union(
     *(required for _name, _store_type, required in _STORE_SPECS),
     {
         "shop_purchase_receipts",
+        # Optional reward-ledger linkage table; the reward store itself
+        # rejects triggers here even when this table is provisioned separately.
+        "quest_award_keys",
         "player_state_snapshots",
         "player_state_mutations",
         "inventory_snapshots",
