@@ -56,6 +56,7 @@ on:
       - 'tests/test_stream_buffer.py'
       - 'server/stream_writer.py'
       - 'tests/test_stream_writer.py'
+      - 'tests/test_stream_writer_resume.py'
       - 'server/socket_channel.py'
       - 'tests/test_socket_channel.py'
       - 'docs/STREAM_IO.md'
