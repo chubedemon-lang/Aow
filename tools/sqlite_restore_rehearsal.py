@@ -149,12 +149,15 @@ def rehearse_restore(source, destination):
     except RestoreRehearsalError:
         raise
     except (OSError, sqlite3.Error, BackupError, DomainAuditError, PreflightError) as exc:
+        # Once the no-replace hard link succeeds, the destination is a complete,
+        # already-audited database. Never unlink it during rollback: another
+        # process could replace that path before cleanup, causing us to delete
+        # a file we do not own. Report post-publication failures explicitly.
         if published:
-            try:
-                destination_path.unlink()
-            except OSError:
-                pass
-        raise RestoreRehearsalError("restore rehearsal failed; no usable restore was published") from exc
+            message = "verified restore was published; post-publication cleanup or durability step failed"
+        else:
+            message = "restore rehearsal failed; no usable restore was published"
+        raise RestoreRehearsalError(message) from exc
     finally:
         if restored_db is not None:
             restored_db.close()
