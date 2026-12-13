@@ -169,6 +169,18 @@ class BoundedStreamBufferTests(unittest.TestCase):
             buffer.read_exact(4)
         self.assertEqual(buffer.read_available(), b"abc")
 
+    def test_released_memoryview_is_rejected_without_mutating_buffer(self):
+        buffer = BoundedStreamBuffer(max_buffer_bytes=4)
+        buffer.feed(b"ab")
+        view = memoryview(bytearray(b"cd"))
+        view.release()
+
+        with self.assertRaises(ValueError):
+            buffer.feed(view)
+
+        self.assertEqual(buffer.available, 2)
+        self.assertEqual(buffer.read_available(), b"ab")
+
 
 if __name__ == "__main__":
     unittest.main()
