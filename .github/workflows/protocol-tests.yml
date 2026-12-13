@@ -110,6 +110,7 @@ on:
       - 'docs/SQLITE_REWARD_LEDGER.md'
       - 'server/sqlite_session_store.py'
       - 'tests/test_sqlite_session_store.py'
+      - 'tests/test_session_integrity_clock_snapshot.py'
       - 'docs/SQLITE_SESSION_STORE.md'
       - 'tests/test_sqlite_account_auth_service.py'
       - 'server/sqlite_auth_rate_limiter.py'
@@ -359,6 +360,8 @@ jobs:
         run: python -m py_compile server/sqlite_session_store.py
       - name: Durable session store regression tests (synthetic only)
         run: python -m unittest discover -s tests -p 'test_sqlite_session_store.py' -v
+      - name: Durable session integrity clock-snapshot regression tests (synthetic only)
+        run: python -m unittest discover -s tests -p 'test_session_integrity_clock_snapshot.py' -v
   reward-ledger:
     runs-on: ubuntu-latest
     timeout-minutes: 10
