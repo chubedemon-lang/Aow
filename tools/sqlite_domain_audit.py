@@ -237,6 +237,16 @@ def inspect_domain_database(database):
                     "quest inventory award schema is missing for reserved inventory mutations"
                 )
 
+        # quest_award_keys is an optional extension owned by the reward
+        # ledger, not a standalone domain store. Never silently classify a
+        # database containing this linkage table as unaudited/no-domain.
+        if "quest_award_keys" in tables and not {
+            "reward_balances", "reward_receipts"
+        }.issubset(tables):
+            raise DomainAuditError(
+                "quest_award_keys requires complete reward ledger schema"
+            )
+
         # Quest awards are linked to the inventory mutation receipt created in
         # the same transaction. Never report them as audited without that full
         # inventory schema being present.
