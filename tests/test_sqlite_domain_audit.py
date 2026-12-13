@@ -142,6 +142,42 @@ class SqliteDomainAuditTests(unittest.TestCase):
             inspect_domain_database(self.path)
         self.assertEqual(self.path.read_bytes(), before)
 
+    def test_rejects_trigger_on_inventory_creation_table_without_modifying_file(self):
+        connection = sqlite3.connect(self.path)
+        connection.execute(
+            "CREATE TRIGGER injected_inventory_creation_trigger "
+            "BEFORE UPDATE ON inventory_creations "
+            "BEGIN SELECT RAISE(ABORT, 'unexpected trigger'); END"
+        )
+        connection.commit()
+        connection.close()
+
+        before = self.path.read_bytes()
+        with self.assertRaisesRegex(
+            DomainAuditError,
+            "unexpected triggers are attached to audited domain tables",
+        ):
+            inspect_domain_database(self.path)
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_rejects_trigger_on_player_creation_table_without_modifying_file(self):
+        connection = sqlite3.connect(self.path)
+        connection.execute(
+            "CREATE TRIGGER injected_player_creation_trigger "
+            "BEFORE UPDATE ON player_state_creations "
+            "BEGIN SELECT RAISE(ABORT, 'unexpected trigger'); END"
+        )
+        connection.commit()
+        connection.close()
+
+        before = self.path.read_bytes()
+        with self.assertRaisesRegex(
+            DomainAuditError,
+            "unexpected triggers are attached to audited domain tables",
+        ):
+            inspect_domain_database(self.path)
+        self.assertEqual(self.path.read_bytes(), before)
+
     def test_audits_all_existing_domain_stores(self):
         result = inspect_domain_database(self.path)
         self.assertEqual(result["status"], "ok")
