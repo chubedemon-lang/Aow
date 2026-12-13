@@ -9,6 +9,12 @@ from pathlib import Path
 from unittest.mock import patch
 
 from server.mock import Domain
+from server.sqlite_inventory_store import SqliteInventoryStore
+from server.sqlite_map_position_store import SqliteMapPositionStore
+from server.sqlite_player_state_store import SqlitePlayerStateStore
+from server.sqlite_quest_inventory_award_store import SqliteQuestInventoryAwardStore
+from server.sqlite_reward_ledger import SqliteRewardLedger
+from server.sqlite_shop_store import ShopOffer, SqliteShopStore
 from tools.sqlite_backup import create_backup
 from tools.sqlite_restore_rehearsal import (
     RestoreRehearsalError,
@@ -28,6 +34,66 @@ class SqliteRestoreRehearsalTests(unittest.TestCase):
         domain = Domain(self.source)
         domain.create_character("synthetic-user", "synthetic-hero")
         create_backup(self.source, self.backup)
+
+    def test_restores_and_audits_extended_domain_receipts(self):
+        source = self.root / "extended.sqlite3"
+        backup = self.root / "extended-backup.sqlite3"
+        destination = self.root / "extended-restore.sqlite3"
+        connection = sqlite3.connect(source, isolation_level=None)
+        try:
+            players = SqlitePlayerStateStore(connection)
+            players.create("hero", currency=25)
+            players.apply("hero", "earn-1", 0, currency_delta=5)
+            inventory = SqliteInventoryStore(connection)
+            inventory.create("hero", capacity=8, max_stack=20)
+            inventory.apply("hero", "grant-1", 0, [("potion", 3)])
+            awards = SqliteQuestInventoryAwardStore(connection, inventory)
+            awards.grant_once("hero", "quest-award-1", 1, 7, "gem", 2)
+            positions = SqliteMapPositionStore(connection)
+            positions.create("hero")
+            positions.enter("hero", "enter-1", 0, 7, 10, -4)
+            rewards = SqliteRewardLedger(connection)
+            rewards.grant_once("reward-1", "hero", 7, "gem", 2)
+            shop = SqliteShopStore(
+                connection,
+                {"potion-pack": ShopOffer("potion-pack", "potion", 3)},
+            )
+            shop.purchase(
+                "hero", "shop-purchase-1",
+                expected_player_revision=1,
+                expected_inventory_revision=2,
+                offer_id="potion-pack",
+                quantity=2,
+            )
+        finally:
+            connection.close()
+
+        create_backup(source, backup)
+        report = rehearse_restore(backup, destination)
+        self.assertIn("domain", report.schema_checks)
+        self.assertEqual(report.schema_checks["domain"]["status"], "ok")
+        self.assertEqual(
+            report.schema_checks["domain"]["audits"]["quest_inventory_awards"][
+                "linked_inventory_mutations"
+            ],
+            1,
+        )
+        self.assertEqual(
+            report.schema_checks["domain"]["audits"]["shop"]["purchases"], 1
+        )
+
+    def test_rejects_partial_extended_domain_schema(self):
+        partial = self.root / "partial-domain.sqlite3"
+        with sqlite3.connect(partial) as connection:
+            connection.execute(
+                "CREATE TABLE inventory_snapshots (player_id TEXT PRIMARY KEY)"
+            )
+        partial_backup = self.root / "partial-domain-backup.sqlite3"
+        create_backup(partial, partial_backup)
+        destination = self.root / "partial-domain-restore.sqlite3"
+        with self.assertRaisesRegex(RestoreRehearsalError, "domain schema audit failed"):
+            rehearse_restore(partial_backup, destination)
+        self.assertFalse(destination.exists())
 
     def test_restores_and_audits_base_synthetic_schema(self):
         source_before = self.source.read_bytes()
