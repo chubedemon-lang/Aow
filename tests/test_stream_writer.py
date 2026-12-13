@@ -167,6 +167,34 @@ class StreamWriterTests(unittest.TestCase):
             with self.subTest(limit=limit), self.assertRaises(ValueError):
                 write_all(lambda _view: 1, b"x", max_bytes=limit)
 
+    def test_released_memoryview_fails_before_calling_sink(self):
+        view = memoryview(bytearray(b"payload"))
+        view.release()
+        called = []
+
+        with self.assertRaises(ValueError):
+            write_all(
+                lambda _chunk: called.append(True) or 1,
+                view,
+                max_bytes=16,
+            )
+
+        self.assertEqual(called, [])
+
+    def test_strided_memoryview_writes_its_logical_bytes(self):
+        view = memoryview(bytearray(b"a-b-c"))[::2]
+        accepted = []
+
+        self.assertEqual(
+            write_all(
+                lambda chunk: accepted.append(bytes(chunk)) or len(chunk),
+                view,
+                max_bytes=3,
+            ),
+            3,
+        )
+        self.assertEqual(b"".join(accepted), b"abc")
+
 
 if __name__ == "__main__":
     unittest.main()
