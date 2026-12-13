@@ -175,6 +175,9 @@ on:
       - 'tests/test_sqlite_connection_boundaries.py'
       - 'docs/SQLITE_CONNECTION_TRUST_BOUNDARY.md'
       - 'tools/sqlite_backup.py'
+      - 'tools/sqlite_restore_rehearsal.py'
+      - 'tests/test_sqlite_restore_rehearsal.py'
+      - 'docs/SQLITE_BACKUP.md'
       - 'tests/test_sqlite_backup.py'
       - 'docs/SQLITE_BACKUP.md'
       - 'server/sessions.py'
@@ -646,6 +649,20 @@ jobs:
         run: python -m py_compile tools/il2cpp_field_ref_evidence.py
       - name: IL2CPP v31 FieldRef tests (synthetic fixtures only)
         run: python -m unittest discover -s tests -p 'test_il2cpp_field_ref_evidence.py' -v
+  sqlite-restore-rehearsal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compile safe SQLite restore rehearsal
+        run: python -m py_compile tools/sqlite_restore_rehearsal.py
+      - name: SQLite restore rehearsal safety tests (synthetic databases only)
+        run: python -m unittest discover -s tests -p 'test_sqlite_restore_rehearsal.py' -v
   server-preflight:
     runs-on: ubuntu-latest
     timeout-minutes: 10
