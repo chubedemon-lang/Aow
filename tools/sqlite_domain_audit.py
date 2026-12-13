@@ -60,6 +60,8 @@ _DOMAIN_TABLES = frozenset().union(
         "inventory_snapshots",
         "inventory_items",
         "inventory_mutations",
+        "inventory_creations",
+        "player_state_creations",
     },
 )
 
