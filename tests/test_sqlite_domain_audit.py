@@ -357,6 +357,26 @@ class SqliteDomainAuditTests(unittest.TestCase):
         ):
             inspect_domain_database(partial)
 
+    def test_partial_quest_award_keys_requires_reward_ledger_schema(self):
+        partial = Path(self.temp.name) / "partial-quest-keys.sqlite3"
+        connection = sqlite3.connect(partial)
+        connection.execute(
+            """CREATE TABLE quest_award_keys (
+                player_id TEXT, quest_id INTEGER, item_id TEXT,
+                request_id TEXT, quantity INTEGER
+            )"""
+        )
+        connection.commit()
+        connection.close()
+
+        before = partial.read_bytes()
+        with self.assertRaisesRegex(
+            DomainAuditError,
+            "quest_award_keys requires complete reward ledger schema",
+        ):
+            inspect_domain_database(partial)
+        self.assertEqual(partial.read_bytes(), before)
+
     def test_corrupt_reward_balance_fails_closed(self):
         connection = sqlite3.connect(self.path)
         connection.execute(
