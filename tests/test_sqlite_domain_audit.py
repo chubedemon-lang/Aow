@@ -108,6 +108,40 @@ class SqliteDomainAuditTests(unittest.TestCase):
             inspect_domain_database(self.path)
         self.assertEqual(self.path.read_bytes(), before)
 
+    def test_rejects_descending_domain_index_without_modifying_file(self):
+        connection = sqlite3.connect(self.path)
+        connection.execute("DROP INDEX inventory_mutations_character")
+        connection.execute(
+            "CREATE INDEX inventory_mutations_character "
+            "ON inventory_mutations(character_id DESC, result_revision ASC)"
+        )
+        connection.commit()
+        connection.close()
+
+        before = self.path.read_bytes()
+        with self.assertRaisesRegex(
+            DomainAuditError, "required domain index key layout is invalid"
+        ):
+            inspect_domain_database(self.path)
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_rejects_extra_domain_index_key_without_modifying_file(self):
+        connection = sqlite3.connect(self.path)
+        connection.execute("DROP INDEX inventory_mutations_character")
+        connection.execute(
+            "CREATE INDEX inventory_mutations_character "
+            "ON inventory_mutations(character_id, result_revision, request_id)"
+        )
+        connection.commit()
+        connection.close()
+
+        before = self.path.read_bytes()
+        with self.assertRaisesRegex(
+            DomainAuditError, "required domain index key layout is invalid"
+        ):
+            inspect_domain_database(self.path)
+        self.assertEqual(self.path.read_bytes(), before)
+
     def test_audits_all_existing_domain_stores(self):
         result = inspect_domain_database(self.path)
         self.assertEqual(result["status"], "ok")
