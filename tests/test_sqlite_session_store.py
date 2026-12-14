@@ -1397,6 +1397,26 @@ class SqliteSessionStoreTests(unittest.TestCase):
         self.assertFalse(reopened.in_transaction)
 
 
+    def test_rotated_session_survives_store_reopen_and_old_token_stays_revoked(self):
+        original = self.store.issue(913)
+        replacement = self.store.rotate(original)
+
+        self.db.close()
+        reopened = sqlite3.connect(
+            self.path, timeout=10, isolation_level=None
+        )
+        self.addCleanup(reopened.close)
+        self.db = reopened
+        self.store = SqliteSessionStore(
+            reopened, ttl_seconds=60, clock=lambda: self.now
+        )
+
+        self.assertEqual(self.store.resolve(replacement), 913)
+        with self.assertRaisesRegex(SessionError, "invalid session"):
+            self.store.resolve(original)
+        self.assertFalse(reopened.in_transaction)
+
+
 
 if __name__ == "__main__":
     unittest.main()
