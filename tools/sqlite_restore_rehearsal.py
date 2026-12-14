@@ -90,6 +90,7 @@ def rehearse_restore(source, destination):
     source_db = None
     restored_db = None
     published = False
+    primary_error = None
     try:
         fd, temp_name = tempfile.mkstemp(
             prefix="." + destination_path.name + ".",
@@ -155,7 +156,8 @@ def rehearse_restore(source, destination):
             foreign_key_violations=0,
             schema_checks=schema_checks,
         )
-    except RestoreRehearsalError:
+    except RestoreRehearsalError as exc:
+        primary_error = exc
         raise
     except (OSError, sqlite3.Error, BackupError, DomainAuditError, PreflightError) as exc:
         # Once the no-replace hard link succeeds, the destination is a complete,
@@ -166,7 +168,8 @@ def rehearse_restore(source, destination):
             message = "verified restore was published; post-publication cleanup or durability step failed"
         else:
             message = "restore rehearsal failed; no usable restore was published"
-        raise RestoreRehearsalError(message) from exc
+        primary_error = RestoreRehearsalError(message)
+        raise primary_error from exc
     finally:
         if restored_db is not None:
             restored_db.close()
@@ -177,6 +180,17 @@ def rehearse_restore(source, destination):
                 temp_path.unlink()
             except FileNotFoundError:
                 pass
+            except OSError as cleanup_error:
+                # A cleanup failure must not replace the primary restore error.
+                # When no exception is active, surface cleanup failure explicitly.
+                if primary_error is None:
+                    raise RestoreRehearsalError(
+                        "restore temporary-file cleanup failed"
+                    ) from cleanup_error
+                if hasattr(primary_error, "add_note"):
+                    primary_error.add_note(
+                        "temporary restore file cleanup also failed"
+                    )
 
 
 def main(argv=None):

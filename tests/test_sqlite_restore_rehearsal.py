@@ -234,6 +234,36 @@ class SqliteRestoreRehearsalTests(unittest.TestCase):
             ["directory_fsync", "temporary_unlink", "directory_fsync"],
         )
 
+    def test_temp_cleanup_failure_does_not_mask_primary_restore_error(self):
+        original_unlink = Path.unlink
+        cleanup_attempts = []
+
+        def fail_publication(_source, _destination):
+            raise OSError("simulated publication failure")
+
+        def fail_temp_cleanup(path, *args, **kwargs):
+            if path.name.endswith(".restore.tmp"):
+                cleanup_attempts.append(path)
+                raise OSError("simulated persistent cleanup failure")
+            return original_unlink(path, *args, **kwargs)
+
+        with patch("tools.sqlite_restore_rehearsal.os.link", side_effect=fail_publication):
+            with patch.object(Path, "unlink", new=fail_temp_cleanup):
+                with self.assertRaisesRegex(
+                    RestoreRehearsalError, "no usable restore was published"
+                ) as raised:
+                    rehearse_restore(self.backup, self.restored)
+
+        self.assertFalse(self.restored.exists())
+        self.assertEqual(len(cleanup_attempts), 1)
+        self.assertTrue(cleanup_attempts[0].exists())
+        self.assertIn(
+            "temporary restore file cleanup also failed",
+            getattr(raised.exception, "__notes__", []),
+        )
+        # Remove only the exact temporary file created by this test.
+        original_unlink(cleanup_attempts[0])
+
     def test_cli_emits_aggregate_metadata_only(self):
         output = StringIO()
         with redirect_stdout(output):
