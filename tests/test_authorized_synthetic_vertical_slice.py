@@ -1055,5 +1055,177 @@ class AuthorizedSyntheticVerticalSliceTests(unittest.TestCase):
         self.assertFalse(self.db.in_transaction)
         self.assertFalse(second_db.in_transaction)
 
+
+    def test_account_disable_serializes_with_concurrent_combat_attack(self):
+        """A combat turn commits before disable or is rejected after it."""
+        bootstrap = self.characters.create_with_initial_state(
+            self.alice.token, "Alice", level=2, experience=17
+        )
+        character_id = bootstrap.character.character_id
+        combat = SqliteAuthorizedCombatService(
+            self.db, ttl_seconds=300, clock=lambda: self.now[0]
+        )
+        combat.create(
+            self.alice.token, character_id, "disable-race-battle",
+            Battle(
+                Fighter(character_id, 20, 7, 2),
+                Fighter(9001, 10, 3, 4),
+                character_id,
+            ),
+        )
+
+        second_db = sqlite3.connect(
+            self.path, timeout=10, isolation_level=None,
+            check_same_thread=False,
+        )
+        second_db.execute("PRAGMA foreign_keys = ON")
+        second_auth = SqliteAccountAuthService(
+            second_db, iterations=100_000, ttl_seconds=300,
+            clock=lambda: self.now[0],
+        )
+        self.addCleanup(second_db.close)
+        barrier = Barrier(2)
+
+        def attack():
+            barrier.wait(timeout=5)
+            try:
+                result = combat.attack(
+                    self.alice.token, character_id, "disable-race-battle",
+                    "disable-race-attack", 0, character_id,
+                )
+                return ("committed", result)
+            except SessionError:
+                return ("disabled", None)
+
+        def disable():
+            barrier.wait(timeout=5)
+            second_auth.disable_account(1)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            attack_future = pool.submit(attack)
+            disable_future = pool.submit(disable)
+            attack_outcome = attack_future.result(timeout=20)
+            disable_future.result(timeout=20)
+
+        self.assertEqual(
+            self.db.execute(
+                "SELECT status FROM account_status WHERE account_id=1"
+            ).fetchone(),
+            ("disabled",),
+        )
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM durable_sessions WHERE account_id=1"
+            ).fetchone()[0],
+            0,
+        )
+        revision = self.db.execute(
+            "SELECT revision FROM combat_battles WHERE battle_id=?",
+            ("disable-race-battle",),
+        ).fetchone()[0]
+        mutation_count = self.db.execute(
+            "SELECT count(*) FROM combat_mutations WHERE battle_id=?",
+            ("disable-race-battle",),
+        ).fetchone()[0]
+        if attack_outcome[0] == "committed":
+            self.assertEqual(revision, 1)
+            self.assertEqual(mutation_count, 1)
+            self.assertEqual(attack_outcome[1].event.damage, 3)
+        else:
+            self.assertEqual(attack_outcome[0], "disabled")
+            self.assertEqual(revision, 0)
+            self.assertEqual(mutation_count, 0)
+
+        with self.assertRaises(SessionError):
+            combat.attack(
+                self.alice.token, character_id, "disable-race-battle",
+                "post-disable-attack", revision, character_id,
+            )
+        self.assertFalse(self.db.in_transaction)
+        self.assertFalse(second_db.in_transaction)
+
+    def test_account_disable_serializes_with_concurrent_quest_reward(self):
+        """A quest item grant commits before disable or is rejected after it."""
+        bootstrap = self.characters.create_with_initial_state(
+            self.alice.token, "Alice", level=2, experience=17
+        )
+        character_id = bootstrap.character.character_id
+        self.inventory.create(
+            self.alice.token, character_id, capacity=4, max_stack=10
+        )
+
+        second_db = sqlite3.connect(
+            self.path, timeout=10, isolation_level=None,
+            check_same_thread=False,
+        )
+        second_db.execute("PRAGMA foreign_keys = ON")
+        second_auth = SqliteAccountAuthService(
+            second_db, iterations=100_000, ttl_seconds=300,
+            clock=lambda: self.now[0],
+        )
+        self.addCleanup(second_db.close)
+        barrier = Barrier(2)
+
+        def grant():
+            barrier.wait(timeout=5)
+            try:
+                result = self.quest_awards.grant_once(
+                    self.alice.token, character_id, "disable-race-quest-award",
+                    0, 77, "quest-gem", 1,
+                )
+                return ("committed", result)
+            except SessionError:
+                return ("disabled", None)
+
+        def disable():
+            barrier.wait(timeout=5)
+            second_auth.disable_account(1)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            grant_future = pool.submit(grant)
+            disable_future = pool.submit(disable)
+            grant_outcome = grant_future.result(timeout=20)
+            disable_future.result(timeout=20)
+
+        self.assertEqual(
+            self.db.execute(
+                "SELECT status FROM account_status WHERE account_id=1"
+            ).fetchone(),
+            ("disabled",),
+        )
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM durable_sessions WHERE account_id=1"
+            ).fetchone()[0],
+            0,
+        )
+        item_count = self.db.execute(
+            "SELECT count(*) FROM inventory_items "
+            "WHERE character_id=? AND item_id='quest-gem'",
+            (character_id,),
+        ).fetchone()[0]
+        award_count = self.db.execute(
+            "SELECT count(*) FROM quest_inventory_awards "
+            "WHERE character_id=? AND quest_id=77 AND item_id='quest-gem'",
+            (str(character_id),),
+        ).fetchone()[0]
+        if grant_outcome[0] == "committed":
+            self.assertEqual(item_count, 1)
+            self.assertEqual(award_count, 1)
+            self.assertTrue(grant_outcome[1].awarded)
+        else:
+            self.assertEqual(grant_outcome[0], "disabled")
+            self.assertEqual(item_count, 0)
+            self.assertEqual(award_count, 0)
+
+        with self.assertRaises(SessionError):
+            self.quest_awards.grant_once(
+                self.alice.token, character_id, "post-disable-quest-award",
+                0, 78, "quest-gem", 1,
+            )
+        self.assertFalse(self.db.in_transaction)
+        self.assertFalse(second_db.in_transaction)
+
+
 if __name__ == "__main__":
     unittest.main()
