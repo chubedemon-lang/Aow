@@ -1,6 +1,8 @@
 """Safety and recovery tests for the SQLite restore rehearsal."""
 import json
+import os
 import sqlite3
+import stat
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -207,6 +209,30 @@ class SqliteRestoreRehearsalTests(unittest.TestCase):
                 ("synthetic-hero",),
             )
         self.assertEqual(list(self.root.glob(".restored.sqlite3.*.restore.tmp")), [])
+
+    def test_destination_directory_is_synced_before_temp_name_removal(self):
+        events = []
+        real_fsync = os.fsync
+        real_unlink = Path.unlink
+
+        def record_fsync(fd):
+            if stat.S_ISDIR(os.fstat(fd).st_mode):
+                events.append("directory_fsync")
+            return real_fsync(fd)
+
+        def record_unlink(path, *args, **kwargs):
+            if path.name.endswith(".restore.tmp"):
+                events.append("temporary_unlink")
+            return real_unlink(path, *args, **kwargs)
+
+        with patch("tools.sqlite_restore_rehearsal.os.fsync", side_effect=record_fsync):
+            with patch.object(Path, "unlink", new=record_unlink):
+                rehearse_restore(self.backup, self.restored)
+
+        self.assertEqual(
+            events,
+            ["directory_fsync", "temporary_unlink", "directory_fsync"],
+        )
 
     def test_cli_emits_aggregate_metadata_only(self):
         output = StringIO()
