@@ -267,6 +267,10 @@ class HandlerRouteTests(unittest.TestCase):
 
 
 class ServerLifecycleTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+
     class FakeServer:
         def __init__(self, error=None):
             self.error = error
@@ -289,6 +293,45 @@ class ServerLifecycleTests(unittest.TestCase):
         with self.assertRaises(KeyboardInterrupt):
             serve_forever_and_close(server)
         self.assertTrue(server.closed)
+
+    def test_real_loopback_start_health_shutdown_and_restart_persistence(self):
+        database = Path(self.temp.name) / "smoke.sqlite3"
+        domain = Domain(database)
+        character = domain.create_character("smoke-user", "smoke-hero")
+
+        server = ThreadingHTTPServer(
+            ("127.0.0.1", 0), make_handler(domain)
+        )
+        server_thread = threading.Thread(
+            target=serve_forever_and_close, args=(server,), daemon=True
+        )
+        server_thread.start()
+        try:
+            connection = http.client.HTTPConnection(
+                "127.0.0.1", server.server_port, timeout=2
+            )
+            connection.request("GET", "/health")
+            response = connection.getresponse()
+            payload = json.loads(response.read().decode("utf-8"))
+            connection.close()
+
+            self.assertEqual(response.status, 200)
+            self.assertEqual(
+                payload,
+                {"status": "ok", "protocol": "synthetic-test-only"},
+            )
+        finally:
+            server.shutdown()
+            server_thread.join(timeout=2)
+
+        self.assertFalse(server_thread.is_alive())
+        # serve_forever_and_close owns server_close(); the same database must
+        # remain readable after the listener has stopped and a new Domain opens.
+        reopened = Domain(database)
+        self.assertEqual(
+            reopened.get_character(character["id"]),
+            character,
+        )
 
 
 if __name__ == "__main__":
