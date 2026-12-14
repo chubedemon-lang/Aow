@@ -855,5 +855,85 @@ class AuthorizedSyntheticVerticalSliceTests(unittest.TestCase):
         self.assertFalse(self.db.in_transaction)
         self.assertFalse(second_db.in_transaction)
 
+
+    def test_account_disable_serializes_with_concurrent_map_movement(self):
+        """A map mutation commits before disable or is rejected after it."""
+        bootstrap = self.characters.create_with_initial_state(
+            self.alice.token, "Alice", level=2, experience=17
+        )
+        character_id = bootstrap.character.character_id
+        self.maps.enter(
+            self.alice.token, character_id, "disable-race-enter", 0, 7, 10, 10
+        )
+
+        second_db = sqlite3.connect(
+            self.path, timeout=10, isolation_level=None,
+            check_same_thread=False,
+        )
+        second_db.execute("PRAGMA foreign_keys = ON")
+        second_auth = SqliteAccountAuthService(
+            second_db, iterations=100_000, ttl_seconds=300,
+            clock=lambda: self.now[0],
+        )
+        self.addCleanup(second_db.close)
+
+        barrier = Barrier(2)
+
+        def move():
+            barrier.wait(timeout=5)
+            try:
+                result = self.maps.move(
+                    self.alice.token, character_id, "disable-race-move",
+                    1, 7, 11, 10,
+                )
+                return ("committed", result)
+            except SessionError:
+                return ("disabled", None)
+
+        def disable():
+            barrier.wait(timeout=5)
+            second_auth.disable_account(1)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            move_future = pool.submit(move)
+            disable_future = pool.submit(disable)
+            movement_outcome = move_future.result(timeout=20)
+            disable_future.result(timeout=20)
+
+        # Both paths use BEGIN IMMEDIATE. The move may linearize first, but
+        # once disable commits the durable session is gone and later writes
+        # using the old token must fail.
+        status = self.db.execute(
+            "SELECT status FROM account_status WHERE account_id = 1"
+        ).fetchone()
+        self.assertEqual(status, ("disabled",))
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM durable_sessions WHERE account_id = 1"
+            ).fetchone()[0],
+            0,
+        )
+
+        persisted = self.maps.positions.get(str(character_id))
+        if movement_outcome[0] == "committed":
+            self.assertEqual(persisted.revision, 2)
+            self.assertEqual(
+                (persisted.position.x, persisted.position.y), (11, 10)
+            )
+        else:
+            self.assertEqual(movement_outcome[0], "disabled")
+            self.assertEqual(persisted.revision, 1)
+            self.assertEqual(
+                (persisted.position.x, persisted.position.y), (10, 10)
+            )
+
+        with self.assertRaises(SessionError):
+            self.maps.move(
+                self.alice.token, character_id, "post-disable-move",
+                persisted.revision, 7, 12, 10,
+            )
+        self.assertFalse(self.db.in_transaction)
+        self.assertFalse(second_db.in_transaction)
+
 if __name__ == "__main__":
     unittest.main()
