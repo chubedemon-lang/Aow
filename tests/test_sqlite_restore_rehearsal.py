@@ -225,9 +225,9 @@ class SqliteRestoreRehearsalTests(unittest.TestCase):
                 events.append("temporary_unlink")
             return real_unlink(path, *args, **kwargs)
 
-        with patch("tools.sqlite_restore_rehearsal.os.fsync", side_effect=record_fsync), \\
-             patch.object(Path, "unlink", new=record_unlink):
-            rehearse_restore(self.backup, self.restored)
+        with patch("tools.sqlite_restore_rehearsal.os.fsync", side_effect=record_fsync):
+            with patch.object(Path, "unlink", new=record_unlink):
+                rehearse_restore(self.backup, self.restored)
 
         self.assertEqual(
             events,
