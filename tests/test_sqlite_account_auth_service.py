@@ -67,6 +67,42 @@ class SqliteAccountAuthServiceTests(unittest.TestCase):
         self.assertEqual(len(row[3]), 32)
         self.assertNotIn(PASSWORD.encode("utf-8"), Path(self.path).read_bytes())
 
+    def test_disabling_account_revokes_sessions_and_blocks_login_until_enabled(self):
+        self.service.enroll_password(1, PASSWORD)
+        issued = self.service.authenticate_and_issue_session("alice", PASSWORD)
+
+        self.service.disable_account(1)
+        with self.assertRaises(SessionError):
+            self.service.sessions.resolve(issued.token)
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM durable_sessions WHERE account_id=1"
+            ).fetchone()[0],
+            0,
+        )
+        with self.assertRaisesRegex(AccountAuthError, "invalid credentials"):
+            self.service.authenticate_and_issue_session("alice", PASSWORD)
+
+        self.service.enable_account(1)
+        # Re-enabling permits a fresh login; it never resurrects the old token.
+        with self.assertRaises(SessionError):
+            self.service.sessions.resolve(issued.token)
+        replacement = self.service.authenticate_and_issue_session("alice", PASSWORD)
+        self.assertEqual(self.service.sessions.resolve(replacement.token), 1)
+
+    def test_disabling_unknown_account_rolls_back_without_side_effects(self):
+        with self.assertRaisesRegex(KeyError, "account not found"):
+            self.service.disable_account(999)
+        self.assertFalse(self.db.in_transaction)
+        self.assertEqual(
+            self.db.execute("SELECT count(*) FROM account_status").fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            self.db.execute("SELECT count(*) FROM durable_sessions").fetchone()[0],
+            0,
+        )
+
     def test_valid_credentials_issue_a_resolvable_session(self):
         self.service.enroll_password(1, PASSWORD)
         result = self.service.authenticate_and_issue_session("alice", PASSWORD)
