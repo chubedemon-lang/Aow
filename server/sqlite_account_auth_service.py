@@ -239,7 +239,7 @@ class SqliteAccountAuthService:
                    ON CONFLICT(account_id) DO UPDATE SET
                        status=excluded.status,
                        updated_at=excluded.updated_at""",
-                (account_id, status, self.sessions.clock()),
+                (account_id, status, self.sessions._now()),
             )
             if status == "disabled":
                 self.db.execute(
