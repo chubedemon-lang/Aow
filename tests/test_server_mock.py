@@ -267,6 +267,10 @@ class HandlerRouteTests(unittest.TestCase):
 
 
 class ServerLifecycleTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+
     class FakeServer:
         def __init__(self, error=None):
             self.error = error
