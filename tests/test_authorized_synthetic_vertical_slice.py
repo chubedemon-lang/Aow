@@ -935,5 +935,125 @@ class AuthorizedSyntheticVerticalSliceTests(unittest.TestCase):
         self.assertFalse(self.db.in_transaction)
         self.assertFalse(second_db.in_transaction)
 
+
+    def test_account_disable_serializes_with_concurrent_shop_purchase(self):
+        """A purchase is atomic with account disable across SQLite connections."""
+        bootstrap = self.characters.create_with_initial_state(
+            self.alice.token, "Alice", level=2, experience=17
+        )
+        character_id = bootstrap.character.character_id
+        self.inventory.create(
+            self.alice.token, character_id, capacity=4, max_stack=10
+        )
+
+        players = SqliteAuthorizedPlayerStateService(
+            self.db, ttl_seconds=300, clock=lambda: self.now[0]
+        )
+        funded = players.apply(
+            self.alice.token, character_id, "shop-disable-fund", 0,
+            currency_delta=20,
+        )
+        self.assertEqual(funded.snapshot.currency, 20)
+
+        shop = SqliteAuthorizedShopService(
+            self.db,
+            {"potion-offer": ShopOffer("potion-offer", "potion", 3)},
+            ttl_seconds=300,
+            clock=lambda: self.now[0],
+        )
+        second_db = sqlite3.connect(
+            self.path, timeout=10, isolation_level=None,
+            check_same_thread=False,
+        )
+        second_db.execute("PRAGMA foreign_keys = ON")
+        second_auth = SqliteAccountAuthService(
+            second_db, iterations=100_000, ttl_seconds=300,
+            clock=lambda: self.now[0],
+        )
+        self.addCleanup(second_db.close)
+
+        barrier = Barrier(2)
+
+        def purchase():
+            barrier.wait(timeout=5)
+            try:
+                result = shop.purchase(
+                    self.alice.token, character_id, "disable-race-purchase",
+                    1, 0, "potion-offer", quantity=2,
+                )
+                return ("committed", result)
+            except SessionError:
+                return ("disabled", None)
+
+        def disable():
+            barrier.wait(timeout=5)
+            second_auth.disable_account(1)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            purchase_future = pool.submit(purchase)
+            disable_future = pool.submit(disable)
+            purchase_outcome = purchase_future.result(timeout=20)
+            disable_future.result(timeout=20)
+
+        self.assertEqual(
+            self.db.execute(
+                "SELECT status FROM account_status WHERE account_id=1"
+            ).fetchone(),
+            ("disabled",),
+        )
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM durable_sessions WHERE account_id=1"
+            ).fetchone()[0],
+            0,
+        )
+
+        player_row = self.db.execute(
+            "SELECT currency, revision FROM player_state_snapshots "
+            "WHERE character_id=?",
+            (character_id,),
+        ).fetchone()
+        if purchase_outcome[0] == "committed":
+            self.assertEqual(player_row, (14, 2))
+            self.assertEqual(
+                self.db.execute(
+                    "SELECT item_id, quantity FROM inventory_items "
+                    "WHERE character_id=?",
+                    (character_id,),
+                ).fetchall(),
+                [("potion", 2)],
+            )
+            self.assertEqual(
+                self.db.execute(
+                    "SELECT count(*) FROM shop_purchase_receipts"
+                ).fetchone()[0],
+                1,
+            )
+        else:
+            self.assertEqual(purchase_outcome[0], "disabled")
+            self.assertEqual(player_row, (20, 1))
+            self.assertEqual(
+                self.db.execute(
+                    "SELECT count(*) FROM inventory_items WHERE character_id=?",
+                    (character_id,),
+                ).fetchone()[0],
+                0,
+            )
+            self.assertEqual(
+                self.db.execute(
+                    "SELECT count(*) FROM shop_purchase_receipts"
+                ).fetchone()[0],
+                0,
+            )
+
+        with self.assertRaises(SessionError):
+            shop.purchase(
+                self.alice.token, character_id, "post-disable-purchase",
+                player_row[1], 0 if purchase_outcome[0] == "disabled" else 1,
+                "potion-offer", quantity=1,
+            )
+        self.assertFalse(self.db.in_transaction)
+        self.assertFalse(second_db.in_transaction)
+
 if __name__ == "__main__":
     unittest.main()
