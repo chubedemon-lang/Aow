@@ -96,6 +96,14 @@ class SqliteAccountAuthService:
                 FOREIGN KEY(account_id) REFERENCES accounts(id) ON DELETE CASCADE
             )"""
         )
+        self.db.execute(
+            """CREATE TABLE IF NOT EXISTS account_status (
+                account_id INTEGER PRIMARY KEY CHECK(account_id > 0),
+                status TEXT NOT NULL CHECK(status IN ('active', 'disabled')),
+                updated_at REAL NOT NULL,
+                FOREIGN KEY(account_id) REFERENCES accounts(id) ON DELETE CASCADE
+            )"""
+        )
         self.db.commit()
 
         self.sessions = SqliteSessionStore(
@@ -155,7 +163,9 @@ class SqliteAccountAuthService:
             """SELECT a.id, c.iterations, c.salt, c.password_hash
                FROM accounts AS a
                LEFT JOIN account_credentials AS c ON c.account_id = a.id
+               LEFT JOIN account_status AS s ON s.account_id = a.id
                WHERE a.username = ?
+                 AND COALESCE(s.status, 'active') = 'active'
                LIMIT 2""",
             (username,),
         ).fetchmany(2)
@@ -203,6 +213,51 @@ class SqliteAccountAuthService:
         except BaseException:
             self.db.rollback()
             raise
+
+    def _set_account_status(self, account_id: int, status: str) -> None:
+        """Atomically change account availability; disabling revokes all sessions.
+
+        Existing authorized SQLite write transactions serialize before this
+        operation. Once it commits, no new authentication can issue a session
+        and all previously issued durable tokens have been deleted.
+        """
+        self._require_idle_connection()
+        if type(account_id) is not int or not 1 <= account_id <= 2**63 - 1:
+            raise ValueError("invalid account id")
+        if status not in ("active", "disabled"):
+            raise ValueError("invalid account status")
+
+        self.db.execute("BEGIN IMMEDIATE")
+        try:
+            if self.db.execute(
+                "SELECT 1 FROM accounts WHERE id = ?", (account_id,)
+            ).fetchone() is None:
+                raise KeyError("account not found")
+            self.db.execute(
+                """INSERT INTO account_status(account_id, status, updated_at)
+                   VALUES (?, ?, ?)
+                   ON CONFLICT(account_id) DO UPDATE SET
+                       status=excluded.status,
+                       updated_at=excluded.updated_at""",
+                (account_id, status, self.sessions.clock()),
+            )
+            if status == "disabled":
+                self.db.execute(
+                    "DELETE FROM durable_sessions WHERE account_id = ?",
+                    (account_id,),
+                )
+            self.db.commit()
+        except BaseException:
+            self.db.rollback()
+            raise
+
+    def disable_account(self, account_id: int) -> None:
+        """Disable an account and revoke every durable session atomically."""
+        self._set_account_status(account_id, "disabled")
+
+    def enable_account(self, account_id: int) -> None:
+        """Re-enable login; previously revoked bearer tokens stay invalid."""
+        self._set_account_status(account_id, "active")
 
     def _record_auth_failure(self, username) -> None:
         if self.rate_limiter is not None:
