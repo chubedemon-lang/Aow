@@ -90,6 +90,30 @@ class SqliteAccountAuthServiceTests(unittest.TestCase):
         replacement = self.service.authenticate_and_issue_session("alice", PASSWORD)
         self.assertEqual(self.service.sessions.resolve(replacement.token), 1)
 
+    def test_disable_between_password_check_and_session_issue_blocks_login(self):
+        self.service.enroll_password(1, PASSWORD)
+        original_lookup = self.service._lookup_credential
+        calls = [0]
+
+        def disable_after_initial_lookup(username):
+            row = original_lookup(username)
+            calls[0] += 1
+            if calls[0] == 1:
+                self.service.disable_account(1)
+            return row
+
+        self.service._lookup_credential = disable_after_initial_lookup
+        with self.assertRaisesRegex(AccountAuthError, "invalid credentials"):
+            self.service.authenticate_and_issue_session("alice", PASSWORD)
+        self.assertEqual(calls[0], 2)
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM durable_sessions WHERE account_id=1"
+            ).fetchone()[0],
+            0,
+        )
+        self.assertFalse(self.db.in_transaction)
+
     def test_disabling_unknown_account_rolls_back_without_side_effects(self):
         with self.assertRaisesRegex(KeyError, "account not found"):
             self.service.disable_account(999)
