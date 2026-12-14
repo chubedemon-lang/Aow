@@ -66,6 +66,11 @@ class SessionManager:
                 raise SessionError("session expiry is not representable") from exc
             if type(expires) is float and not math.isfinite(expires):
                 raise SessionError("session expiry is not finite")
+            # At very large finite float clock values, adding a short TTL can
+            # round back to the same representable value. Such a token would
+            # be expired immediately on the next resolve().
+            if expires <= now:
+                raise SessionError("session expiry does not advance the clock")
             token = secrets.token_urlsafe(32)
             self._sessions[token] = (account_id, expires)
             return token
