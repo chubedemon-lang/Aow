@@ -236,6 +236,17 @@ class SessionTests(unittest.TestCase):
             manager.issue(9)
         self.assertEqual(manager._sessions, {})
 
+    def test_float_precision_cannot_create_an_immediately_expired_session(self):
+        manager = SessionManager(
+            ttl_seconds=10,
+            clock=lambda: 1e308,
+        )
+        with self.assertRaisesRegex(
+            SessionError, "expiry does not advance the clock"
+        ):
+            manager.issue(9)
+        self.assertEqual(manager._sessions, {})
+
 
 if __name__ == "__main__":
     unittest.main()
