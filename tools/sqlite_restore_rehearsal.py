@@ -177,6 +177,20 @@ def rehearse_restore(source, destination):
                 temp_path.unlink()
             except FileNotFoundError:
                 pass
+            except OSError as cleanup_error:
+                # A cleanup failure must not replace the primary restore error.
+                # When no exception is active, surface cleanup failure explicitly.
+                import sys
+
+                active_error = sys.exc_info()[1]
+                if active_error is None:
+                    raise RestoreRehearsalError(
+                        "restore temporary-file cleanup failed"
+                    ) from cleanup_error
+                if hasattr(active_error, "add_note"):
+                    active_error.add_note(
+                        "temporary restore file cleanup also failed"
+                    )
 
 
 def main(argv=None):
