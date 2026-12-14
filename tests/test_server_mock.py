@@ -284,6 +284,12 @@ class ServerLifecycleTests(unittest.TestCase):
         serve_forever_and_close(server)
         self.assertTrue(server.closed)
 
+    def test_listening_socket_is_closed_when_serve_forever_is_interrupted(self):
+        server = self.FakeServer(KeyboardInterrupt())
+        with self.assertRaises(KeyboardInterrupt):
+            serve_forever_and_close(server)
+        self.assertTrue(server.closed)
+
     def test_real_loopback_start_health_shutdown_and_restart_persistence(self):
         database = Path(self.temp.name) / "smoke.sqlite3"
         domain = Domain(database)
