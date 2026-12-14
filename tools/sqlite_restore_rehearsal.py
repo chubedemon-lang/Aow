@@ -129,6 +129,15 @@ def rehearse_restore(source, destination):
 
         os.link(str(temp_path), str(destination_path))
         published = True
+        if os.name == "posix":
+            # Persist the new destination entry before removing the temporary
+            # name. A crash between these operations must not leave durability
+            # dependent on a later cleanup fsync.
+            directory_fd = os.open(str(destination_path.parent), os.O_RDONLY)
+            try:
+                os.fsync(directory_fd)
+            finally:
+                os.close(directory_fd)
         temp_path.unlink()
         temp_path = None
         if os.name == "posix":
