@@ -1008,13 +1008,11 @@ class AuthorizedSyntheticVerticalSliceTests(unittest.TestCase):
             0,
         )
 
-        player = players.get(self.alice.token, character_id) if False else None
         player_row = self.db.execute(
             "SELECT currency, revision FROM player_state_snapshots "
             "WHERE character_id=?",
             (character_id,),
         ).fetchone()
-        inventory = self.inventory.get
         if purchase_outcome[0] == "committed":
             self.assertEqual(player_row, (14, 2))
             self.assertEqual(
