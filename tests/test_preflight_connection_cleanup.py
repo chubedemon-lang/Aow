@@ -85,6 +85,7 @@ class ConnectionInspectionCleanupTests(unittest.TestCase):
                 return self.connection.execute(sql, parameters)
 
             def close(self):
+                self.connection.close()
                 raise sqlite3.OperationalError("synthetic close failure")
 
         with patch(
@@ -111,6 +112,7 @@ class ConnectionInspectionCleanupTests(unittest.TestCase):
 
             def close(self):
                 closed_connections.append(self.connection)
+                self.connection.close()
                 raise sqlite3.OperationalError("synthetic close failure")
 
         with patch(
@@ -127,7 +129,6 @@ class ConnectionInspectionCleanupTests(unittest.TestCase):
         self.assertIsInstance(raised.exception.__cause__, sqlite3.OperationalError)
         self.assertEqual(str(raised.exception.__cause__), "synthetic close failure")
         self.assertEqual(len(closed_connections), 1)
-        closed_connections[0].close()
 
 
 if __name__ == "__main__":
