@@ -7,7 +7,6 @@ import argparse
 import json
 from pathlib import Path
 import sqlite3
-import sys
 
 from server.runtime_safety import RuntimeSafetyError, validate_loopback_bind
 
@@ -248,6 +247,7 @@ def inspect_synthetic_database(database):
                 pass
         raise PreflightError("database cannot be opened read-only") from exc
 
+    inspection_error = None
     try:
         integrity = [row[0] for row in connection.execute("PRAGMA quick_check")]
         if integrity != ["ok"]:
@@ -362,17 +362,20 @@ def inspect_synthetic_database(database):
             )
             if not REQUIRED_CHECKS.get(table, set()).issubset(check_expressions):
                 raise PreflightError("required synthetic CHECK constraints are missing")
-    except PreflightError:
+    except BaseException as exc:
+        inspection_error = exc
+        if isinstance(exc, sqlite3.Error):
+            wrapped = PreflightError("SQLite schema inspection failed")
+            inspection_error = wrapped
+            raise wrapped from exc
         raise
-    except sqlite3.Error as exc:
-        raise PreflightError("SQLite schema inspection failed") from exc
     finally:
         try:
             connection.close()
         except sqlite3.Error as exc:
-            # A cleanup failure must not replace an inspection failure.
-            # If inspection succeeded, report cleanup failure explicitly.
-            if sys.exc_info()[0] is None:
+            # Do not mask any exception already raised by inspection.
+            # A close-only failure is itself a preflight failure.
+            if inspection_error is None:
                 raise PreflightError(
                     "SQLite connection could not be closed"
                 ) from exc
