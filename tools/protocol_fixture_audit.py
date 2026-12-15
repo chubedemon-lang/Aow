@@ -179,7 +179,7 @@ def _validate_json_nesting(text):
                 raise FixtureAuditError("fixture must be valid UTF-8 JSON")
             if escaped:
                 escaped = False
-            elif character == "\\\\":
+            elif character == "\\":
                 escaped = True
             elif character == '"':
                 in_string = False
