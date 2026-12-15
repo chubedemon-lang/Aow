@@ -7,6 +7,7 @@ import argparse
 import json
 from pathlib import Path
 import sqlite3
+import sys
 
 from server.runtime_safety import RuntimeSafetyError, validate_loopback_bind
 
@@ -366,7 +367,15 @@ def inspect_synthetic_database(database):
     except sqlite3.Error as exc:
         raise PreflightError("SQLite schema inspection failed") from exc
     finally:
-        connection.close()
+        try:
+            connection.close()
+        except sqlite3.Error as exc:
+            # A cleanup failure must not replace an inspection failure.
+            # If inspection succeeded, report cleanup failure explicitly.
+            if sys.exc_info()[0] is None:
+                raise PreflightError(
+                    "SQLite connection could not be closed"
+                ) from exc
 
     return {
         "sqlite_integrity": "ok",
