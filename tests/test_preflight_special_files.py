@@ -1,10 +1,10 @@
 """Regression coverage for special-file paths passed to local preflight."""
 import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
-
-from tools.server_preflight import PreflightError, inspect_synthetic_database
 
 
 class SpecialDatabasePathTests(unittest.TestCase):
@@ -15,10 +15,26 @@ class SpecialDatabasePathTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             fifo = Path(directory) / "database.sqlite3"
             os.mkfifo(fifo)
+            child = (
+                "import sys; "
+                "from tools.server_preflight import PreflightError, inspect_synthetic_database; "
+                "try: inspect_synthetic_database(sys.argv[1])\n"
+                "except PreflightError as error: print(str(error))\n"
+                "else: raise SystemExit(3)"
+            )
+            try:
+                result = subprocess.run(
+                    [sys.executable, "-c", child, str(fifo)],
+                    capture_output=True,
+                    text=True,
+                    timeout=3,
+                    check=False,
+                )
+            except subprocess.TimeoutExpired:
+                self.fail("preflight blocked while inspecting a FIFO database path")
 
-            with self.assertRaisesRegex(PreflightError, "database file does not exist"):
-                inspect_synthetic_database(fifo)
-
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("database file does not exist", result.stdout)
             self.assertTrue(fifo.is_fifo())
 
 
