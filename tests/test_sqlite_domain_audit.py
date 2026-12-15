@@ -1,5 +1,6 @@
 """Regression tests for the read-only synthetic SQLite domain audit."""
 import json
+import os
 import sqlite3
 import tempfile
 import unittest
@@ -629,6 +630,26 @@ class SqliteDomainAuditTests(unittest.TestCase):
                 "SQLite domain connection could not be closed",
             ):
                 inspect_domain_database(empty)
+
+
+    def test_rejects_database_path_replacement_during_sqlite_open(self):
+        replacement = Path(self.temp.name) / "replacement.sqlite3"
+        sqlite3.connect(replacement).close()
+        real_connect = sqlite3.connect
+
+        def replace_before_open(database, *args, **kwargs):
+            os.replace(replacement, self.path)
+            return real_connect(database, *args, **kwargs)
+
+        with patch(
+            "tools.sqlite_domain_audit.sqlite3.connect",
+            side_effect=replace_before_open,
+        ):
+            with self.assertRaisesRegex(
+                DomainAuditError,
+                "database file identity changed while opening",
+            ):
+                _open_read_only(self.path)
 
 
 if __name__ == "__main__":
