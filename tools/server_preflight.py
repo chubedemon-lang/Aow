@@ -226,6 +226,7 @@ def inspect_synthetic_database(database):
     path = Path(database)
     if path.is_symlink():
         raise PreflightError("database symlinks are not accepted")
+    connection = None
     try:
         if not path.is_file():
             raise PreflightError("database file does not exist")
@@ -239,6 +240,11 @@ def inspect_synthetic_database(database):
     except PreflightError:
         raise
     except (OSError, RuntimeError, ValueError, sqlite3.Error) as exc:
+        if connection is not None:
+            try:
+                connection.close()
+            except sqlite3.Error:
+                pass
         raise PreflightError("database cannot be opened read-only") from exc
 
     try:
