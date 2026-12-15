@@ -3,6 +3,7 @@ import json
 import sqlite3
 import tempfile
 import unittest
+from unittest.mock import patch
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
@@ -547,6 +548,86 @@ class SqliteDomainAuditTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertFalse(missing.exists())
         self.assertEqual(json.loads(output.getvalue())["status"], "blocked")
+
+
+    def test_open_read_only_closes_connection_when_setup_fails(self):
+        class SetupFailureConnection:
+            closed = False
+
+            def execute(self, _sql):
+                raise sqlite3.OperationalError("simulated PRAGMA failure")
+
+            def close(self):
+                self.closed = True
+
+        connection = SetupFailureConnection()
+        with patch(
+            "tools.sqlite_domain_audit.sqlite3.connect",
+            return_value=connection,
+        ):
+            with self.assertRaisesRegex(
+                DomainAuditError, "database cannot be opened read-only"
+            ):
+                _open_read_only(self.path)
+        self.assertTrue(connection.closed)
+
+    def test_inspection_error_is_preserved_when_close_also_fails(self):
+        class CloseFailureConnection:
+            def __init__(self, connection):
+                self.connection = connection
+
+            def __getattr__(self, name):
+                return getattr(self.connection, name)
+
+            def close(self):
+                raise sqlite3.OperationalError("simulated close failure")
+
+        connection = sqlite3.connect(self.path)
+        connection.execute(
+            "CREATE TABLE inventory_snapshots (character_id TEXT)"
+        )
+        connection.execute(
+            "CREATE TRIGGER injected_audit_trigger "
+            "BEFORE UPDATE ON inventory_snapshots "
+            "BEGIN SELECT RAISE(ABORT, 'unexpected trigger'); END"
+        )
+        connection.commit()
+        connection.close()
+
+        real_open = _open_read_only
+        with patch(
+            "tools.sqlite_domain_audit._open_read_only",
+            side_effect=lambda path: CloseFailureConnection(real_open(path)),
+        ):
+            with self.assertRaisesRegex(
+                DomainAuditError,
+                "unexpected triggers are attached to audited domain tables",
+            ):
+                inspect_domain_database(self.path)
+
+    def test_successful_inspection_reports_close_failure(self):
+        class CloseFailureConnection:
+            def __init__(self, connection):
+                self.connection = connection
+
+            def __getattr__(self, name):
+                return getattr(self.connection, name)
+
+            def close(self):
+                raise sqlite3.OperationalError("simulated close failure")
+
+        empty = Path(self.temp.name) / "empty-close-failure.sqlite3"
+        sqlite3.connect(empty).close()
+        real_open = _open_read_only
+        with patch(
+            "tools.sqlite_domain_audit._open_read_only",
+            side_effect=lambda path: CloseFailureConnection(real_open(path)),
+        ):
+            with self.assertRaisesRegex(
+                DomainAuditError,
+                "SQLite domain connection could not be closed",
+            ):
+                inspect_domain_database(empty)
 
 
 if __name__ == "__main__":
