@@ -5,6 +5,7 @@ protocol behavior. It opens an existing database with SQLite query_only enabled.
 """
 import argparse
 import json
+import os
 from pathlib import Path
 import sqlite3
 
@@ -150,6 +151,19 @@ def _validate_ordered_domain_indexes(connection, existing_tables):
             raise DomainAuditError("required domain index key layout is invalid")
 
 
+def _file_identity(path):
+    """Return the filesystem identity used for a best-effort race check.
+
+    This detects ordinary pathname replacement during open; it is not an
+    atomic descriptor-to-SQLite handoff and must not be described as a full
+    TOCTOU guarantee on every platform.
+    """
+    info = os.stat(path, follow_symlinks=False)
+    if not os.path.isfile(path):
+        raise DomainAuditError("database path is not a regular file")
+    return info.st_dev, info.st_ino
+
+
 def _open_read_only(database):
     raw_path = str(database)
     if raw_path == ":memory:":
@@ -164,11 +178,18 @@ def _open_read_only(database):
         if not path.is_file():
             raise DomainAuditError("database file does not exist")
         resolved = path.resolve(strict=True)
+        identity_before = _file_identity(resolved)
         connection = sqlite3.connect(
             resolved.as_uri() + "?mode=ro",
             uri=True,
             timeout=3,
         )
+        # SQLite's Python API does not expose the opened database descriptor.
+        # Recheck the resolved pathname immediately after connect to catch a
+        # replacement spanning the pre-open check and SQLite open operation.
+        # This is defense in depth, not an atomic TOCTOU-proof open primitive.
+        if _file_identity(resolved) != identity_before:
+            raise DomainAuditError("database file identity changed while opening")
         # Foreign-key enforcement is connection-local and defaults to OFF
         # for a fresh SQLite connection. Enable it before query_only and before
         # any transaction so every store integrity audit sees the same runtime
