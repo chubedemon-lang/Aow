@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from server.mock import Domain
 from tools.server_preflight import PreflightError, inspect_synthetic_database
 
 
@@ -62,6 +63,71 @@ class ConnectionSetupCleanupTests(unittest.TestCase):
         self.assertEqual(
             str(raised.exception.__cause__), "synthetic pragma failure"
         )
+
+
+class ConnectionInspectionCleanupTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.database = Path(self.temp.name) / "valid.sqlite3"
+        Domain(self.database)
+
+    def test_preserves_inspection_error_when_close_also_fails(self):
+        real_connect = sqlite3.connect
+
+        class FailingCloseConnection:
+            def __init__(self, connection):
+                self.connection = connection
+
+            def execute(self, sql, parameters=()):
+                if sql == "PRAGMA quick_check":
+                    return []
+                return self.connection.execute(sql, parameters)
+
+            def close(self):
+                raise sqlite3.OperationalError("synthetic close failure")
+
+        with patch(
+            "tools.server_preflight.sqlite3.connect",
+            side_effect=lambda *args, **kwargs: FailingCloseConnection(
+                real_connect(*args, **kwargs)
+            ),
+        ):
+            with self.assertRaisesRegex(
+                PreflightError, "integrity check failed"
+            ):
+                inspect_synthetic_database(self.database)
+
+    def test_reports_close_failure_after_successful_inspection(self):
+        real_connect = sqlite3.connect
+        closed_connections = []
+
+        class FailingCloseConnection:
+            def __init__(self, connection):
+                self.connection = connection
+
+            def execute(self, sql, parameters=()):
+                return self.connection.execute(sql, parameters)
+
+            def close(self):
+                closed_connections.append(self.connection)
+                raise sqlite3.OperationalError("synthetic close failure")
+
+        with patch(
+            "tools.server_preflight.sqlite3.connect",
+            side_effect=lambda *args, **kwargs: FailingCloseConnection(
+                real_connect(*args, **kwargs)
+            ),
+        ):
+            with self.assertRaisesRegex(
+                PreflightError, "connection could not be closed"
+            ) as raised:
+                inspect_synthetic_database(self.database)
+
+        self.assertIsInstance(raised.exception.__cause__, sqlite3.OperationalError)
+        self.assertEqual(str(raised.exception.__cause__), "synthetic close failure")
+        self.assertEqual(len(closed_connections), 1)
+        closed_connections[0].close()
 
 
 if __name__ == "__main__":
