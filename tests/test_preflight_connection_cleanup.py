@@ -37,5 +37,32 @@ class ConnectionSetupCleanupTests(unittest.TestCase):
         self.assertTrue(connection.closed)
 
 
+    def test_preserves_setup_error_when_connection_close_also_fails(self):
+        class FailingConnection:
+            def execute(self, _sql):
+                raise sqlite3.OperationalError("synthetic pragma failure")
+
+            def close(self):
+                raise sqlite3.OperationalError("synthetic close failure")
+
+        connection = FailingConnection()
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "placeholder.sqlite3"
+            database.write_bytes(b"placeholder")
+            with patch(
+                "tools.server_preflight.sqlite3.connect",
+                return_value=connection,
+            ):
+                with self.assertRaisesRegex(
+                    PreflightError, "cannot be opened read-only"
+                ) as raised:
+                    inspect_synthetic_database(database)
+
+        self.assertIsInstance(raised.exception.__cause__, sqlite3.OperationalError)
+        self.assertEqual(
+            str(raised.exception.__cause__), "synthetic pragma failure"
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
