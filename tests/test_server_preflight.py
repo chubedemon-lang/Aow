@@ -327,5 +327,18 @@ class SyntheticDatabasePreflightTests(unittest.TestCase):
             run_preflight("0.0.0.0", 8765, self.database)
 
 
+    def test_accepts_database_path_with_uri_reserved_characters(self):
+        # Path.as_uri() must percent-encode URI-reserved characters so they
+        # remain part of the filename rather than becoming SQLite URI options.
+        database = Path(self.temp.name) / "mock ?#% database.sqlite3"
+        Domain(database)
+
+        result = inspect_synthetic_database(database)
+
+        self.assertTrue(result["schema_valid"])
+        self.assertEqual(result["schema_contract"], "synthetic-v1")
+        self.assertFalse(database.is_symlink())
+
+
 if __name__ == "__main__":
     unittest.main()
