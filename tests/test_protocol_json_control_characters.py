@@ -20,7 +20,18 @@ class JsonStringControlCharacterTests(unittest.TestCase):
         with self.assertRaises(FixtureAuditError):
             _validate_json_nesting(document)
 
-    def test_accepts_escaped_control_character(self):
+    def test_rejects_every_unescaped_json_control_character(self):
+        for codepoint in range(0x20):
+            document = '{"value":"left' + chr(codepoint) + 'right"}'
+            with self.subTest(codepoint=codepoint):
+                with self.assertRaises(FixtureAuditError):
+                    _validate_json_nesting(document)
+
+    def test_accepts_all_json_escaped_control_characters(self):
+        escaped = "".join("\\u%04x" % codepoint for codepoint in range(0x20))
+        _validate_json_nesting('{"value":"' + escaped + '"}')
+
+    def test_accepts_escaped_newline(self):
         _validate_json_nesting('{"value":"first\\nsecond"}')
 
 
