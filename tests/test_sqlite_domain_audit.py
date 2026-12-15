@@ -582,7 +582,8 @@ class SqliteDomainAuditTests(unittest.TestCase):
             def close(self):
                 raise sqlite3.OperationalError("simulated close failure")
 
-        connection = sqlite3.connect(self.path)
+        tampered = Path(self.temp.name) / "trigger-close-failure.sqlite3"
+        connection = sqlite3.connect(tampered)
         connection.execute(
             "CREATE TABLE inventory_snapshots (character_id TEXT)"
         )
@@ -603,7 +604,7 @@ class SqliteDomainAuditTests(unittest.TestCase):
                 DomainAuditError,
                 "unexpected triggers are attached to audited domain tables",
             ):
-                inspect_domain_database(self.path)
+                inspect_domain_database(tampered)
 
     def test_successful_inspection_reports_close_failure(self):
         class CloseFailureConnection:
