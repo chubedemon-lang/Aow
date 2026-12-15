@@ -40,6 +40,24 @@ else:
             self.assertIn("database file does not exist", result.stdout)
             self.assertTrue(fifo.is_fifo())
 
+    def test_rejects_symlink_without_inspecting_target(self):
+        from tools.server_preflight import PreflightError, inspect_synthetic_database
+
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "target.sqlite3"
+            target.write_bytes(b"private synthetic placeholder")
+            link = Path(directory) / "database.sqlite3"
+            try:
+                link.symlink_to(target)
+            except (NotImplementedError, OSError) as error:
+                self.skipTest("symlink creation unavailable: " + str(error))
+
+            original = target.read_bytes()
+            with self.assertRaisesRegex(PreflightError, "symlinks are not accepted"):
+                inspect_synthetic_database(link)
+            self.assertEqual(target.read_bytes(), original)
+            self.assertTrue(link.is_symlink())
+
 
 if __name__ == "__main__":
     unittest.main()
