@@ -15,13 +15,16 @@ class SpecialDatabasePathTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             fifo = Path(directory) / "database.sqlite3"
             os.mkfifo(fifo)
-            child = (
-                "import sys; "
-                "from tools.server_preflight import PreflightError, inspect_synthetic_database; "
-                "try: inspect_synthetic_database(sys.argv[1])\n"
-                "except PreflightError as error: print(str(error))\n"
-                "else: raise SystemExit(3)"
-            )
+            child = """
+import sys
+from tools.server_preflight import PreflightError, inspect_synthetic_database
+try:
+    inspect_synthetic_database(sys.argv[1])
+except PreflightError as error:
+    print(str(error))
+else:
+    raise SystemExit(3)
+"""
             try:
                 result = subprocess.run(
                     [sys.executable, "-c", child, str(fifo)],
