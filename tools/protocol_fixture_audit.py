@@ -163,14 +163,15 @@ def _reject_json_constant(_value):
 
 
 def _validate_json_nesting(text):
-    """Bound nesting and token count before json.loads builds Python objects."""
-    depth = 0
+    """Bound nesting and validate container delimiters before JSON object creation."""
+    delimiters = []
     token_count = 0
     in_string = False
     escaped = False
     previous_character = None
     value_delimiters = " \t\r\n[{,:"
     primitive_starts = "-0123456789tfn"
+    matching_open = {"]": "[", "}": "{"}
 
     for character in text:
         if in_string:
@@ -189,13 +190,13 @@ def _validate_json_nesting(text):
             in_string = True
         elif character in "[{":
             token_count += 1
-            depth += 1
-            if depth > MAX_JSON_NESTING:
+            delimiters.append(character)
+            if len(delimiters) > MAX_JSON_NESTING:
                 raise FixtureAuditError("fixture JSON nesting exceeds the configured depth limit")
         elif character in "]}":
-            depth -= 1
-            if depth < 0:
+            if not delimiters or delimiters[-1] != matching_open[character]:
                 raise FixtureAuditError("fixture must be valid UTF-8 JSON")
+            delimiters.pop()
         elif (
             character in primitive_starts
             and (
@@ -211,6 +212,9 @@ def _validate_json_nesting(text):
                 "fixture JSON token count exceeds the configured limit"
             )
         previous_character = character
+
+    if in_string or delimiters:
+        raise FixtureAuditError("fixture must be valid UTF-8 JSON")
 
 
 def _decode_chunks(
