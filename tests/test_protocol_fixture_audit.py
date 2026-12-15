@@ -221,6 +221,24 @@ class ProtocolFixtureAuditTests(unittest.TestCase):
         with self.assertRaisesRegex(FixtureAuditError, "nesting"):
             self.audit(content)
 
+    def test_rejects_mismatched_or_unclosed_json_delimiters_before_object_construction(self):
+        base = fixture_bytes([frame(b"x")]).decode("utf-8")
+        malformed_documents = (
+            base[:-1] + ', "extra":[}',
+            base[:-1] + ', "extra":{"nested":[1, 2]}',
+        )
+
+        for document in malformed_documents:
+            with self.subTest(document=document[-24:]):
+                with patch(
+                    "tools.protocol_fixture_audit.json.loads",
+                    side_effect=AssertionError(
+                        "json.loads must not run for mismatched or unclosed delimiters"
+                    ),
+                ):
+                    with self.assertRaisesRegex(FixtureAuditError, "valid UTF-8 JSON"):
+                        self.audit(document.encode("utf-8"))
+
     def test_json_nesting_scan_ignores_brackets_inside_strings(self):
         base = fixture_bytes([frame(b"x")]).decode("utf-8")
         bracket_text = 'quoted: " ' + "[" * (MAX_JSON_NESTING + 10) + "]" * (MAX_JSON_NESTING + 10)
