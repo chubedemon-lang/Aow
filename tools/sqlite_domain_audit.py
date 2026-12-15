@@ -159,6 +159,7 @@ def _open_read_only(database):
     if path.is_symlink():
         raise DomainAuditError("database symlinks are not accepted")
 
+    connection = None
     try:
         if not path.is_file():
             raise DomainAuditError("database file does not exist")
@@ -183,8 +184,18 @@ def _open_read_only(database):
         connection.execute("PRAGMA query_only = ON")
         return connection
     except DomainAuditError:
+        if connection is not None:
+            try:
+                connection.close()
+            except Exception:
+                pass
         raise
     except (OSError, RuntimeError, ValueError, sqlite3.Error) as exc:
+        if connection is not None:
+            try:
+                connection.close()
+            except Exception:
+                pass
         raise DomainAuditError("database cannot be opened read-only") from exc
 
 
@@ -303,18 +314,36 @@ def inspect_domain_database(database):
             except (sqlite3.Error, TypeError, ValueError) as exc:
                 raise DomainAuditError("shop integrity audit failed") from exc
 
-        return {
+        result = {
             "status": "ok" if audits else "no_domain_stores",
             "sqlite_integrity": "ok",
             "foreign_key_violations": 0,
             "audits": audits,
         }
     except DomainAuditError:
+        try:
+            connection.close()
+        except Exception:
+            pass
         raise
     except sqlite3.Error as exc:
+        try:
+            connection.close()
+        except Exception:
+            pass
         raise DomainAuditError("SQLite domain inspection failed") from exc
-    finally:
+    except Exception:
+        try:
+            connection.close()
+        except Exception:
+            pass
+        raise
+
+    try:
         connection.close()
+    except (sqlite3.Error, RuntimeError) as exc:
+        raise DomainAuditError("SQLite domain connection could not be closed") from exc
+    return result
 
 
 def main(argv=None):
