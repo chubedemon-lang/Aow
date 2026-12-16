@@ -78,6 +78,7 @@ class SqliteDomainAuditTests(unittest.TestCase):
 
     def test_domain_audit_uses_private_snapshot_and_store_owned_transactions(self):
         snapshots = []
+        transaction_ends = []
         real_open = _open_audit_snapshot
 
         class RecordingConnection:
@@ -89,7 +90,16 @@ class SqliteDomainAuditTests(unittest.TestCase):
                 return self.connection.execute(sql, *args, **kwargs)
 
             def __getattr__(self, name):
-                return getattr(self.connection, name)
+                attribute = getattr(self.connection, name)
+                if name in ("commit", "rollback") and callable(attribute):
+                    def finish(*args, **kwargs):
+                        result = attribute(*args, **kwargs)
+                        transaction_ends.append(
+                            (name, self.connection.in_transaction)
+                        )
+                        return result
+                    return finish
+                return attribute
 
         with patch(
             "tools.sqlite_domain_audit._open_audit_snapshot",
@@ -103,7 +113,9 @@ class SqliteDomainAuditTests(unittest.TestCase):
         # Domain verifiers deliberately own short read transactions; metadata
         # inspection runs outside them and each verifier must leave it closed.
         self.assertTrue(any(in_transaction for _sql, in_transaction in snapshots))
-        self.assertFalse(snapshots[-1][1])
+        self.assertTrue(transaction_ends)
+        self.assertTrue(all(not active for _method, active in transaction_ends))
+        self.assertFalse(snapshots[-1][1] if not transaction_ends else transaction_ends[-1][1])
 
     def test_domain_trigger_tampering_fails_closed_without_modifying_file(self):
         connection = sqlite3.connect(self.path)
