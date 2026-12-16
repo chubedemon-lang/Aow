@@ -76,30 +76,30 @@ class SqliteDomainAuditTests(unittest.TestCase):
         finally:
             connection.close()
 
-    def test_domain_audit_uses_one_read_transaction(self):
-        statements = []
-        real_open = _open_read_only
+    def test_domain_audit_uses_private_snapshot_and_store_owned_transactions(self):
+        snapshots = []
+        real_open = _open_audit_snapshot
 
         class RecordingConnection:
             def __init__(self, connection):
                 self.connection = connection
 
             def execute(self, sql, *args, **kwargs):
-                statements.append(sql.strip().upper())
+                snapshots.append((sql.strip().upper(), self.connection.in_transaction))
                 return self.connection.execute(sql, *args, **kwargs)
 
             def __getattr__(self, name):
                 return getattr(self.connection, name)
 
         with patch(
-            "tools.sqlite_domain_audit._open_read_only",
+            "tools.sqlite_domain_audit._open_audit_snapshot",
             side_effect=lambda path: RecordingConnection(real_open(path)),
         ):
             result = inspect_domain_database(self.path)
 
         self.assertEqual(result["status"], "ok")
-        self.assertGreater(len(statements), 1)
-        self.assertEqual(statements[0], "BEGIN")
+        self.assertTrue(snapshots)
+        self.assertTrue(all(not in_transaction for _sql, in_transaction in snapshots))
 
     def test_domain_trigger_tampering_fails_closed_without_modifying_file(self):
         connection = sqlite3.connect(self.path)
