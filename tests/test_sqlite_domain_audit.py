@@ -18,6 +18,7 @@ from server.sqlite_shop_store import ShopOffer, SqliteShopStore
 from tools.sqlite_domain_audit import (
     DomainAuditError,
     _open_read_only,
+    _open_audit_snapshot,
     inspect_domain_database,
     main,
 )
@@ -74,6 +75,47 @@ class SqliteDomainAuditTests(unittest.TestCase):
             )
         finally:
             connection.close()
+
+    def test_domain_audit_uses_private_snapshot_and_store_owned_transactions(self):
+        snapshots = []
+        transaction_ends = []
+        real_open = _open_audit_snapshot
+
+        class RecordingConnection:
+            def __init__(self, connection):
+                self.connection = connection
+
+            def execute(self, sql, *args, **kwargs):
+                snapshots.append((sql.strip().upper(), self.connection.in_transaction))
+                return self.connection.execute(sql, *args, **kwargs)
+
+            def __getattr__(self, name):
+                attribute = getattr(self.connection, name)
+                if name in ("commit", "rollback") and callable(attribute):
+                    def finish(*args, **kwargs):
+                        result = attribute(*args, **kwargs)
+                        transaction_ends.append(
+                            (name, self.connection.in_transaction)
+                        )
+                        return result
+                    return finish
+                return attribute
+
+        with patch(
+            "tools.sqlite_domain_audit._open_audit_snapshot",
+            side_effect=lambda path: RecordingConnection(real_open(path)),
+        ):
+            result = inspect_domain_database(self.path)
+
+        self.assertEqual(result["status"], "ok")
+        self.assertTrue(snapshots)
+        self.assertFalse(snapshots[0][1])
+        # Domain verifiers deliberately own short read transactions; metadata
+        # inspection runs outside them and each verifier must leave it closed.
+        self.assertTrue(any(in_transaction for _sql, in_transaction in snapshots))
+        self.assertTrue(transaction_ends)
+        self.assertTrue(all(not active for _method, active in transaction_ends))
+        self.assertFalse(snapshots[-1][1] if not transaction_ends else transaction_ends[-1][1])
 
     def test_domain_trigger_tampering_fails_closed_without_modifying_file(self):
         connection = sqlite3.connect(self.path)
@@ -551,6 +593,25 @@ class SqliteDomainAuditTests(unittest.TestCase):
         self.assertEqual(json.loads(output.getvalue())["status"], "blocked")
 
 
+
+    def test_audit_snapshot_is_private_in_memory_copy(self):
+        snapshot = _open_audit_snapshot(self.path)
+        try:
+            database_list = snapshot.execute("PRAGMA database_list").fetchall()
+            self.assertEqual(database_list[0][2], "")
+            self.assertEqual(
+                snapshot.execute("PRAGMA quick_check").fetchall(), [("ok",)]
+            )
+            self.assertEqual(
+                snapshot.execute(
+                    "SELECT COUNT(*) FROM inventory_snapshots"
+                ).fetchone()[0],
+                1,
+            )
+        finally:
+            snapshot.close()
+
+
     def test_open_read_only_closes_connection_when_setup_fails(self):
         class SetupFailureConnection:
             closed = False
@@ -596,9 +657,9 @@ class SqliteDomainAuditTests(unittest.TestCase):
         connection.commit()
         connection.close()
 
-        real_open = _open_read_only
+        real_open = _open_audit_snapshot
         with patch(
-            "tools.sqlite_domain_audit._open_read_only",
+            "tools.sqlite_domain_audit._open_audit_snapshot",
             side_effect=lambda path: CloseFailureConnection(real_open(path)),
         ):
             with self.assertRaisesRegex(
@@ -620,9 +681,9 @@ class SqliteDomainAuditTests(unittest.TestCase):
 
         empty = Path(self.temp.name) / "empty-close-failure.sqlite3"
         sqlite3.connect(empty).close()
-        real_open = _open_read_only
+        real_open = _open_audit_snapshot
         with patch(
-            "tools.sqlite_domain_audit._open_read_only",
+            "tools.sqlite_domain_audit._open_audit_snapshot",
             side_effect=lambda path: CloseFailureConnection(real_open(path)),
         ):
             with self.assertRaisesRegex(

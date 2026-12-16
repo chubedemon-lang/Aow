@@ -235,13 +235,68 @@ def _audit_existing_store(store_type, connection):
     return store.verify_integrity()
 
 
+
+def _open_audit_snapshot(database):
+    """Copy a verified read-only source into a private in-memory snapshot.
+
+    Store verifiers own their own read transactions and reject ambient ones.
+    A SQLite backup provides one stable database image without forcing those
+    verifiers to share a transaction they do not own.
+    """
+    source = _open_read_only(database)
+    snapshot = None
+    try:
+        snapshot = sqlite3.connect(":memory:", isolation_level=None)
+        source.backup(snapshot)
+        snapshot.execute("PRAGMA foreign_keys = ON")
+        if snapshot.execute("PRAGMA foreign_keys").fetchone() != (1,):
+            raise DomainAuditError("SQLite foreign-key enforcement is unavailable")
+        snapshot.execute("PRAGMA trusted_schema = OFF")
+        if snapshot.execute("PRAGMA trusted_schema").fetchone() != (0,):
+            raise DomainAuditError("SQLite trusted-schema isolation is unavailable")
+        snapshot.execute("PRAGMA query_only = ON")
+        return snapshot
+    except sqlite3.Error as exc:
+        if snapshot is not None:
+            try:
+                snapshot.close()
+            except Exception:
+                pass
+        raise DomainAuditError("database cannot be copied into audit snapshot") from exc
+    except Exception:
+        if snapshot is not None:
+            try:
+                snapshot.close()
+            except Exception:
+                pass
+        raise
+    finally:
+        try:
+            source.close()
+        except Exception as exc:
+            # Preserve an earlier backup/configuration error. On the success
+            # path, a failed source close must not be silently reported as a
+            # completed audit.
+            if snapshot is not None:
+                try:
+                    snapshot.close()
+                except Exception:
+                    pass
+            if not __import__("sys").exc_info()[0]:
+                raise DomainAuditError(
+                    "SQLite domain connection could not be closed"
+                ) from exc
+
 def inspect_domain_database(database):
     """Audit only domain stores whose complete schemas already exist.
 
     A partial store schema is an error. A database with none of these domain
     stores is reported explicitly rather than silently treated as audited.
     """
-    connection = _open_read_only(database)
+    # Build one private SQLite backup image. Store verifiers own their
+    # read transactions and reject ambient transactions, so do not wrap them
+    # in a caller-owned BEGIN on the source connection.
+    connection = _open_audit_snapshot(database)
     try:
         quick_check = connection.execute("PRAGMA quick_check").fetchall()
         if quick_check != [("ok",)]:
