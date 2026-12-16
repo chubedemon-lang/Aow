@@ -243,6 +243,11 @@ def inspect_domain_database(database):
     """
     connection = _open_read_only(database)
     try:
+        # Keep schema inspection and every domain verifier on one SQLite
+        # read snapshot. Without an explicit transaction, concurrent writers
+        # could commit between independent SELECT/PRAGMA statements and make
+        # a mixed-revision audit appear internally inconsistent.
+        connection.execute("BEGIN")
         quick_check = connection.execute("PRAGMA quick_check").fetchall()
         if quick_check != [("ok",)]:
             raise DomainAuditError("SQLite quick_check failed")
