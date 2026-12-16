@@ -99,7 +99,11 @@ class SqliteDomainAuditTests(unittest.TestCase):
 
         self.assertEqual(result["status"], "ok")
         self.assertTrue(snapshots)
-        self.assertTrue(all(not in_transaction for _sql, in_transaction in snapshots))
+        self.assertFalse(snapshots[0][1])
+        # Domain verifiers deliberately own short read transactions; metadata
+        # inspection runs outside them and each verifier must leave it closed.
+        self.assertTrue(any(in_transaction for _sql, in_transaction in snapshots))
+        self.assertFalse(snapshots[-1][1])
 
     def test_domain_trigger_tampering_fails_closed_without_modifying_file(self):
         connection = sqlite3.connect(self.path)
