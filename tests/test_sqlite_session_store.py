@@ -1443,6 +1443,38 @@ class SqliteSessionStoreTests(unittest.TestCase):
         self.assertFalse(reopened.in_transaction)
 
 
+    def test_purge_expired_rolls_back_batch_when_delete_trigger_aborts(self):
+        expired = self.store.issue(620, ttl_seconds=1)
+        active = self.store.issue(621, ttl_seconds=30)
+        self.now += 1
+        self.db.execute(
+            "CREATE TRIGGER reject_expired_session_delete "
+            "BEFORE DELETE ON durable_sessions "
+            "WHEN OLD.account_id = 620 "
+            "BEGIN SELECT RAISE(ABORT, 'injected purge failure'); END"
+        )
+
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "injected purge failure"):
+            self.store.purge_expired(batch_size=1)
+
+        self.assertFalse(self.db.in_transaction)
+        self.assertEqual(self.store.resolve(active), 621)
+        with self.assertRaisesRegex(SessionError, "expired"):
+            self.store.resolve(expired)
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM durable_sessions WHERE account_id=620"
+            ).fetchone()[0],
+            1,
+        )
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM durable_sessions WHERE account_id=621"
+            ).fetchone()[0],
+            1,
+        )
+
+
 
 if __name__ == "__main__":
     unittest.main()
