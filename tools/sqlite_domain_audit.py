@@ -266,8 +266,19 @@ def _open_audit_snapshot(database):
     finally:
         try:
             source.close()
-        except Exception:
-            pass
+        except Exception as exc:
+            # Preserve an earlier backup/configuration error. On the success
+            # path, a failed source close must not be silently reported as a
+            # completed audit.
+            if snapshot is not None:
+                try:
+                    snapshot.close()
+                except Exception:
+                    pass
+            if not __import__("sys").exc_info()[0]:
+                raise DomainAuditError(
+                    "SQLite domain connection could not be closed"
+                ) from exc
 
 def inspect_domain_database(database):
     """Audit only domain stores whose complete schemas already exist.
@@ -275,13 +286,11 @@ def inspect_domain_database(database):
     A partial store schema is an error. A database with none of these domain
     stores is reported explicitly rather than silently treated as audited.
     """
-    connection = _open_read_only(database)
+    # Build one private SQLite backup image. Store verifiers own their
+    # read transactions and reject ambient transactions, so do not wrap them
+    # in a caller-owned BEGIN on the source connection.
+    connection = _open_audit_snapshot(database)
     try:
-        # Keep schema inspection and every domain verifier on one SQLite
-        # read snapshot. Without an explicit transaction, concurrent writers
-        # could commit between independent SELECT/PRAGMA statements and make
-        # a mixed-revision audit appear internally inconsistent.
-        connection.execute("BEGIN")
         quick_check = connection.execute("PRAGMA quick_check").fetchall()
         if quick_check != [("ok",)]:
             raise DomainAuditError("SQLite quick_check failed")
