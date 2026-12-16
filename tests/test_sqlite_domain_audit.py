@@ -652,5 +652,25 @@ class SqliteDomainAuditTests(unittest.TestCase):
                 _open_read_only(self.path)
 
 
+    def test_rejects_symlink_substitution_during_sqlite_open(self):
+        replacement = Path(self.temp.name) / "symlink-target.sqlite3"
+        sqlite3.connect(replacement).close()
+        real_connect = sqlite3.connect
+
+        def substitute_with_symlink(database, *args, **kwargs):
+            Path(database).unlink()
+            Path(database).symlink_to(replacement)
+            return real_connect(database, *args, **kwargs)
+
+        with patch(
+            "tools.sqlite_domain_audit.sqlite3.connect",
+            side_effect=substitute_with_symlink,
+        ):
+            with self.assertRaisesRegex(
+                DomainAuditError, "database path is not a regular file"
+            ):
+                _open_read_only(self.path)
+
+
 if __name__ == "__main__":
     unittest.main()
