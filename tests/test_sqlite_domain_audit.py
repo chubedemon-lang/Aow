@@ -641,9 +641,9 @@ class SqliteDomainAuditTests(unittest.TestCase):
         connection.commit()
         connection.close()
 
-        real_open = _open_read_only
+        real_open = _open_audit_snapshot
         with patch(
-            "tools.sqlite_domain_audit._open_read_only",
+            "tools.sqlite_domain_audit._open_audit_snapshot",
             side_effect=lambda path: CloseFailureConnection(real_open(path)),
         ):
             with self.assertRaisesRegex(
@@ -665,9 +665,9 @@ class SqliteDomainAuditTests(unittest.TestCase):
 
         empty = Path(self.temp.name) / "empty-close-failure.sqlite3"
         sqlite3.connect(empty).close()
-        real_open = _open_read_only
+        real_open = _open_audit_snapshot
         with patch(
-            "tools.sqlite_domain_audit._open_read_only",
+            "tools.sqlite_domain_audit._open_audit_snapshot",
             side_effect=lambda path: CloseFailureConnection(real_open(path)),
         ):
             with self.assertRaisesRegex(
