@@ -155,7 +155,8 @@ class EvidenceGateTests(unittest.TestCase):
     def test_explicit_artifact_selection_keeps_prerequisites_isolated(self):
         records = [
             evidence("transport", artifact_sha256="a" * 64),
-            evidence("framing", artifact_sha256="a" * 64),
+            evidence("framing", artifact_sha256="a" * 64, trace_sha256="1" * 64),
+            evidence("framing", artifact_sha256="a" * 64, trace_sha256="2" * 64),
             evidence("serialization", artifact_sha256="b" * 64),
             evidence("handshake", artifact_sha256="b" * 64),
             evidence("login", artifact_sha256="b" * 64),
