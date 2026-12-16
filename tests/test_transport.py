@@ -293,7 +293,7 @@ class EvidenceGatedTransportTests(unittest.TestCase):
         )
         self.assertEqual(
             tuple(record.topic for record in adapter.evidence_records),
-            ("transport", "framing", "serialization", "handshake", "login"),
+            ("transport", "framing", "framing", "serialization", "handshake", "login"),
         )
 
     def test_mixed_artifact_evidence_cannot_fill_a_missing_stage(self):
