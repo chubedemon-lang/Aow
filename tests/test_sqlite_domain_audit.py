@@ -18,6 +18,7 @@ from server.sqlite_shop_store import ShopOffer, SqliteShopStore
 from tools.sqlite_domain_audit import (
     DomainAuditError,
     _open_read_only,
+    _open_audit_snapshot,
     inspect_domain_database,
     main,
 )
@@ -574,6 +575,25 @@ class SqliteDomainAuditTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertFalse(missing.exists())
         self.assertEqual(json.loads(output.getvalue())["status"], "blocked")
+
+
+
+    def test_audit_snapshot_is_private_in_memory_copy(self):
+        snapshot = _open_audit_snapshot(self.path)
+        try:
+            database_list = snapshot.execute("PRAGMA database_list").fetchall()
+            self.assertEqual(database_list[0][2], "")
+            self.assertEqual(
+                snapshot.execute("PRAGMA quick_check").fetchall(), [("ok",)]
+            )
+            self.assertEqual(
+                snapshot.execute(
+                    "SELECT COUNT(*) FROM inventory_snapshots"
+                ).fetchone()[0],
+                1,
+            )
+        finally:
+            snapshot.close()
 
 
     def test_open_read_only_closes_connection_when_setup_fails(self):
