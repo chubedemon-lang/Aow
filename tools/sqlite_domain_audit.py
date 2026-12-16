@@ -6,6 +6,7 @@ protocol behavior. It opens an existing database with SQLite query_only enabled.
 import argparse
 import json
 import os
+import stat
 from pathlib import Path
 import sqlite3
 
@@ -159,7 +160,7 @@ def _file_identity(path):
     TOCTOU guarantee on every platform.
     """
     info = os.stat(path, follow_symlinks=False)
-    if not os.path.isfile(path):
+    if not stat.S_ISREG(info.st_mode):
         raise DomainAuditError("database path is not a regular file")
     return info.st_dev, info.st_ino
 
