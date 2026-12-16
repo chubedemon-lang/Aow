@@ -101,6 +101,32 @@ class SqliteSessionStoreTests(unittest.TestCase):
                 with self.assertRaises(SessionError):
                     self.store.resolve(token)
 
+    def test_purge_expired_breaks_equal_expiry_ties_by_token_digest(self):
+        tokens = [self.store.issue(account_id, ttl_seconds=5)
+                  for account_id in (21, 22, 23, 24)]
+        digests = sorted(
+            hashlib.sha256(token.encode("ascii")).digest()
+            for token in tokens
+        )
+        self.now += 5
+
+        self.assertEqual(self.store.purge_expired(batch_size=2), 2)
+        remaining = {
+            row[0] for row in self.db.execute(
+                "SELECT token_hash FROM durable_sessions"
+            ).fetchall()
+        }
+        self.assertEqual(remaining, set(digests[2:]))
+
+        self.assertEqual(self.store.purge_expired(batch_size=2), 2)
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM durable_sessions"
+            ).fetchone()[0],
+            0,
+        )
+        self.assertFalse(self.db.in_transaction)
+
     def test_purge_expired_rejects_invalid_batch_sizes_without_mutation(self):
         expired = self.store.issue(14, ttl_seconds=1)
         self.now += 1
