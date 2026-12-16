@@ -658,8 +658,8 @@ class SqliteDomainAuditTests(unittest.TestCase):
         real_connect = sqlite3.connect
 
         def substitute_with_symlink(database, *args, **kwargs):
-            Path(database).unlink()
-            Path(database).symlink_to(replacement)
+            self.path.unlink()
+            self.path.symlink_to(replacement)
             return real_connect(database, *args, **kwargs)
 
         with patch(
