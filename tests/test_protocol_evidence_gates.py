@@ -290,6 +290,19 @@ class EvidenceGateTests(unittest.TestCase):
         second = evidence("framing", trace_sha256="2" * 64)
         self.assertNotEqual(evidence_record_digest(first), evidence_record_digest(second))
 
+    def test_static_analysis_cannot_unlock_framing_even_with_two_trace_hashes(self):
+        for method in ("apk_zip_inventory", "jadx_offline", "il2cpp_offline"):
+            with self.subTest(method=method):
+                records = [
+                    evidence("transport", method=method),
+                    evidence("framing", method=method, trace_sha256="1" * 64),
+                    evidence("framing", method=method, trace_sha256="2" * 64),
+                ]
+                result = {item.stage: item for item in evaluate_approved(records)}
+                self.assertFalse(result["transport"].ready)
+                self.assertFalse(result["framing"].ready)
+                self.assertEqual(result["framing"].missing, ("transport", "framing"))
+
     def test_default_gate_requires_explicit_digest_approval(self):
         record = evidence("transport")
         self.assertFalse(evaluate_evidence([record])[0].ready)
