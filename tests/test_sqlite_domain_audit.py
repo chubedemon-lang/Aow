@@ -667,7 +667,7 @@ class SqliteDomainAuditTests(unittest.TestCase):
             side_effect=substitute_with_symlink,
         ):
             with self.assertRaisesRegex(
-                DomainAuditError, "database path is not a regular file"
+                DomainAuditError, "database symlinks are not accepted"
             ):
                 _open_read_only(self.path)
 
