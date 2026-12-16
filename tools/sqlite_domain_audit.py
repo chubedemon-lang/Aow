@@ -171,25 +171,29 @@ def _open_read_only(database):
         raise DomainAuditError("a persistent SQLite file is required")
 
     path = Path(database)
-    if path.is_symlink():
-        raise DomainAuditError("database symlinks are not accepted")
 
     connection = None
     try:
-        if not path.is_file():
-            raise DomainAuditError("database file does not exist")
+        # Inspect the caller's exact path without following a symlink before
+        # resolving it. Comparing only the resolved target would accept a
+        # symlink substituted between an earlier is_symlink() check and
+        # resolve(strict=True).
+        identity_before = _file_identity(path)
         resolved = path.resolve(strict=True)
-        identity_before = _file_identity(resolved)
+        if _file_identity(resolved) != identity_before:
+            raise DomainAuditError("database file identity changed while resolving")
         connection = sqlite3.connect(
             resolved.as_uri() + "?mode=ro",
             uri=True,
             timeout=3,
         )
         # SQLite's Python API does not expose the opened database descriptor.
-        # Recheck the resolved pathname immediately after connect to catch a
-        # replacement spanning the pre-open check and SQLite open operation.
-        # This is defense in depth, not an atomic TOCTOU-proof open primitive.
-        if _file_identity(resolved) != identity_before:
+        # Recheck both names immediately after connect. This is defense in
+        # depth, not an atomic TOCTOU-proof open primitive.
+        if (
+            _file_identity(path) != identity_before
+            or _file_identity(resolved) != identity_before
+        ):
             raise DomainAuditError("database file identity changed while opening")
         # Foreign-key enforcement is connection-local and defaults to OFF
         # for a fresh SQLite connection. Enable it before query_only and before
