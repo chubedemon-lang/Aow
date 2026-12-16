@@ -309,7 +309,7 @@ class EvidenceGatedTransportTests(unittest.TestCase):
     def test_unapproved_record_does_not_unlock_a_stage(self):
         records = [
             authorized_evidence("transport"),
-            authorized_evidence("framing"),
+            *framing_evidence(),
             authorized_evidence("serialization"),
         ]
         approved = approved_digests(records[:-1])
@@ -373,7 +373,7 @@ class EvidenceGatedTransportTests(unittest.TestCase):
         self.assertTrue(adapter.configured)
         self.assertEqual(
             tuple(record.topic for record in adapter.evidence_records),
-            ("transport", "framing", "serialization"),
+            ("transport", "framing", "framing", "serialization"),
         )
         self.assertEqual(records, [])
         self.assertEqual(approvals, [])
@@ -384,8 +384,9 @@ class EvidenceGatedTransportTests(unittest.TestCase):
                 raise AssertionError("custom approval iterator executed")
 
         records = [
-            authorized_evidence(stage)
-            for stage in ("transport", "framing", "serialization")
+            authorized_evidence("transport"),
+            *framing_evidence(),
+            authorized_evidence("serialization"),
         ]
         with self.assertRaisesRegex(ValueError, "approved_evidence_digests"):
             EvidenceGatedTransportAdapter(
@@ -398,8 +399,9 @@ class EvidenceGatedTransportTests(unittest.TestCase):
 
     def test_gated_adapter_still_rejects_non_bytes_payload(self):
         records = [
-            authorized_evidence(stage)
-            for stage in ("transport", "framing", "serialization")
+            authorized_evidence("transport"),
+            *framing_evidence(),
+            authorized_evidence("serialization"),
         ]
         adapter = self.make_adapter(records)
         with self.assertRaises(TypeError):
@@ -408,8 +410,9 @@ class EvidenceGatedTransportTests(unittest.TestCase):
 
     def test_adapter_uses_detached_evidence_objects_after_gate_evaluation(self):
         records = [
-            authorized_evidence(stage)
-            for stage in ("transport", "framing", "serialization")
+            authorized_evidence("transport"),
+            *framing_evidence(),
+            authorized_evidence("serialization"),
         ]
         approvals = list(approved_digests(records))
         original_evaluate = transport_module.evaluate_evidence
@@ -436,7 +439,7 @@ class EvidenceGatedTransportTests(unittest.TestCase):
 
         self.assertEqual(
             tuple(record.topic for record in adapter.evidence_records),
-            ("transport", "framing", "serialization"),
+            ("transport", "framing", "framing", "serialization"),
         )
         self.assertEqual(
             tuple(evidence_record_digest(record) for record in adapter.evidence_records),
