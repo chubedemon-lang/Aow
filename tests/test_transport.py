@@ -450,8 +450,9 @@ class EvidenceGatedTransportTests(unittest.TestCase):
 
     def test_adapter_evidence_and_gate_properties_return_detached_values(self):
         records = [
-            authorized_evidence(stage)
-            for stage in ("transport", "framing", "serialization")
+            authorized_evidence("transport"),
+            *framing_evidence(),
+            authorized_evidence("serialization"),
         ]
         adapter = self.make_adapter(records)
 
