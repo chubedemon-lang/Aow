@@ -190,6 +190,7 @@ class Evidence:
     verified: bool = False
     test_reference: str | None = None
     reproduction: str | None = None
+    trace_sha256: str | None = None
 
     def __post_init__(self):
         if type(self.topic) is not str or self.topic not in ALLOWED_TOPICS:
@@ -203,6 +204,10 @@ class Evidence:
         _validate_public_text(self.method, "method", maximum=128)
         if type(self.verified) is not bool:
             raise EvidenceError("verified must be bool")
+        if self.trace_sha256 is not None and (
+            type(self.trace_sha256) is not str or not _SHA.fullmatch(self.trace_sha256)
+        ):
+            raise EvidenceError("trace_sha256 must be lowercase SHA-256 when provided")
         if (self.test_reference is None) != (self.reproduction is None):
             raise EvidenceError("test_reference and reproduction must be provided together")
         if self.test_reference is not None:
@@ -230,6 +235,7 @@ def _validated_evidence_copy(record):
             verified=record.verified,
             test_reference=record.test_reference,
             reproduction=record.reproduction,
+            trace_sha256=record.trace_sha256,
         )
     except (EvidenceError, AttributeError) as exc:
         # A frozen dataclass can still be changed with object.__setattr__ or

@@ -50,7 +50,7 @@ A complete framing claim requires all of the following:
 3. Establish signedness, byte order, marker handling, length origin (header-inclusive or body-only), and maximum accepted size from evidence.
 4. Establish sender/receiver symmetry or document a proven asymmetry.
 5. Determine compression/encryption placement and activation state, or explicitly keep the adapter disabled.
-6. Reproduce the decoder against at least two independently collected authorized local traces, including a fragmented/coalesced case.
+6. Reproduce the decoder against at least two independently collected authorized local traces, including a fragmented/coalesced case. Each trace must have its own private artifact SHA-256 recorded in the evidence record; two notes pointing to the same trace do not count twice.
 7. Reject truncation, negative/overflowing lengths, excessive allocations, malformed payloads and trailing-byte ambiguity without desynchronizing subsequent frames.
 
 A receive-side static candidate alone does not pass this gate. The existing bounded helper and generic stream buffer must remain isolated until every applicable item is met.
