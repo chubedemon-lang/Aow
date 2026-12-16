@@ -256,6 +256,13 @@ def _open_audit_snapshot(database):
             raise DomainAuditError("SQLite trusted-schema isolation is unavailable")
         snapshot.execute("PRAGMA query_only = ON")
         return snapshot
+    except sqlite3.Error as exc:
+        if snapshot is not None:
+            try:
+                snapshot.close()
+            except Exception:
+                pass
+        raise DomainAuditError("database cannot be copied into audit snapshot") from exc
     except Exception:
         if snapshot is not None:
             try:
