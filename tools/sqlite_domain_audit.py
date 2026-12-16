@@ -235,6 +235,40 @@ def _audit_existing_store(store_type, connection):
     return store.verify_integrity()
 
 
+
+def _open_audit_snapshot(database):
+    """Copy a verified read-only source into a private in-memory snapshot.
+
+    Store verifiers own their own read transactions and reject ambient ones.
+    A SQLite backup provides one stable database image without forcing those
+    verifiers to share a transaction they do not own.
+    """
+    source = _open_read_only(database)
+    snapshot = None
+    try:
+        snapshot = sqlite3.connect(":memory:", isolation_level=None)
+        source.backup(snapshot)
+        snapshot.execute("PRAGMA foreign_keys = ON")
+        if snapshot.execute("PRAGMA foreign_keys").fetchone() != (1,):
+            raise DomainAuditError("SQLite foreign-key enforcement is unavailable")
+        snapshot.execute("PRAGMA trusted_schema = OFF")
+        if snapshot.execute("PRAGMA trusted_schema").fetchone() != (0,):
+            raise DomainAuditError("SQLite trusted-schema isolation is unavailable")
+        snapshot.execute("PRAGMA query_only = ON")
+        return snapshot
+    except Exception:
+        if snapshot is not None:
+            try:
+                snapshot.close()
+            except Exception:
+                pass
+        raise
+    finally:
+        try:
+            source.close()
+        except Exception:
+            pass
+
 def inspect_domain_database(database):
     """Audit only domain stores whose complete schemas already exist.
 
