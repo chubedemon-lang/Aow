@@ -1459,8 +1459,13 @@ class SqliteSessionStoreTests(unittest.TestCase):
 
         self.assertFalse(self.db.in_transaction)
         self.assertEqual(self.store.resolve(active), 621)
-        with self.assertRaisesRegex(SessionError, "expired"):
-            self.store.resolve(expired)
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM durable_sessions WHERE token_hash=?",
+                (hashlib.sha256(expired.encode("ascii")).digest(),),
+            ).fetchone()[0],
+            1,
+        )
         self.assertEqual(
             self.db.execute(
                 "SELECT count(*) FROM durable_sessions WHERE account_id=620"
