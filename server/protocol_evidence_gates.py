@@ -54,6 +54,7 @@ def evidence_record_digest(record: Evidence) -> str:
         "test_reference": record.test_reference,
         "topic": record.topic,
         "verified": record.verified,
+        "trace_sha256": record.trace_sha256,
     }
     encoded = json.dumps(
         payload, ensure_ascii=True, sort_keys=True, separators=(",", ":")
@@ -137,14 +138,30 @@ def evaluate_evidence(
         if selected_fingerprint is not None
         and record.artifact_sha256 == selected_fingerprint
     )
-    verified = {
-        record.topic for record in selected_records
+    eligible_by_topic = {}
+    for record in selected_records:
         if (
             record.verified
             and record.method in GATE_VERIFIED_METHODS
             and evidence_record_digest(record) in approved
-        )
-    }
+        ):
+            eligible_by_topic.setdefault(record.topic, []).append(record)
+
+    # The framing acceptance checklist requires independent reproduction
+    # against at least two authorized traces. Bind each approval to a private
+    # trace artifact digest; two records describing the same trace do not count
+    # as independent coverage. The digest is metadata, not proof of provenance.
+    verified = set()
+    for topic, topic_records in eligible_by_topic.items():
+        if topic == "framing":
+            trace_digests = {
+                record.trace_sha256 for record in topic_records
+                if record.trace_sha256 is not None
+            }
+            if len(trace_digests) >= 2:
+                verified.add(topic)
+        else:
+            verified.add(topic)
     results = []
     for index, stage in enumerate(STAGES):
         missing = tuple(

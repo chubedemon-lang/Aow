@@ -12,7 +12,7 @@ from server.protocol_evidence_gates import (
 
 
 def evidence(topic, verified=True, artifact_sha256="a" * 64,
-             method="authorized_local_test"):
+             method="authorized_local_test", trace_sha256=None):
     return Evidence(
         topic, artifact_sha256, "offline fixture observation", method,
         verified,
@@ -21,16 +21,20 @@ def evidence(topic, verified=True, artifact_sha256="a" * 64,
             "python -m unittest discover -s tests -p test_protocol_evidence_gates.py -v"
             if verified else None
         ),
+        trace_sha256=trace_sha256,
     )
 
 
 def evaluate_approved(records, artifact_sha256=None):
     """Test helper explicitly approves these exact synthetic records."""
-    approved = tuple(
+    # Identical records intentionally produce identical approval digests.
+    # Keep the allowlist unique while leaving duplicate trace records visible
+    # to the gate, which must count distinct trace fingerprints only.
+    approved = tuple(dict.fromkeys(
         evidence_record_digest(record)
         for record in records
         if type(record) is Evidence and record.verified
-    )
+    ))
     return evaluate_evidence(
         records,
         artifact_sha256=artifact_sha256,
@@ -55,7 +59,8 @@ class EvidenceGateTests(unittest.TestCase):
 
     def test_prerequisites_required(self):
         result = {item.stage: item for item in evaluate_approved(
-            [evidence("login"), evidence("framing")]
+            [evidence("login"), evidence("framing", trace_sha256="1" * 64),
+             evidence("framing", trace_sha256="2" * 64)]
         )}
         self.assertFalse(result["login"].ready)
         self.assertEqual(result["login"].missing,
@@ -63,7 +68,9 @@ class EvidenceGateTests(unittest.TestCase):
 
     def test_verified_prefix_only(self):
         result = {item.stage: item for item in evaluate_approved(
-            [evidence("transport"), evidence("framing")]
+            [evidence("transport"),
+             evidence("framing", trace_sha256="1" * 64),
+             evidence("framing", trace_sha256="2" * 64)]
         )}
         self.assertTrue(result["transport"].ready)
         self.assertTrue(result["framing"].ready)
@@ -73,22 +80,32 @@ class EvidenceGateTests(unittest.TestCase):
     def test_handshake_requires_verified_serialization_stage(self):
         topics = ("transport", "framing", "handshake")
         result = {item.stage: item for item in evaluate_approved(
-            [evidence(topic) for topic in topics]
+            [evidence(topic) for topic in topics if topic != "framing"]
+            + [evidence("framing", trace_sha256="1" * 64),
+               evidence("framing", trace_sha256="2" * 64)]
         )}
         self.assertFalse(result["serialization"].ready)
         self.assertFalse(result["handshake"].ready)
         self.assertEqual(result["handshake"].missing, ("serialization",))
 
     def test_all_stages_need_individual_evidence(self):
-        result = evaluate_approved([evidence(topic) for topic in STAGES])
+        records = [evidence(topic) for topic in STAGES if topic != "framing"]
+        records.extend((
+            evidence("framing", trace_sha256="1" * 64),
+            evidence("framing", trace_sha256="2" * 64),
+        ))
+        result = evaluate_approved(records)
         self.assertTrue(all(item.ready for item in result))
 
     def test_player_and_map_are_required_before_movement(self):
-        prefix = ("transport", "framing", "serialization", "handshake",
-                  "login", "session", "movement")
-        result = {item.stage: item for item in evaluate_approved(
-            [evidence(topic) for topic in prefix]
-        )}
+        prefix = ("transport", "serialization", "handshake", "login",
+                  "session", "movement")
+        records = [evidence(topic) for topic in prefix]
+        records.extend((
+            evidence("framing", trace_sha256="1" * 64),
+            evidence("framing", trace_sha256="2" * 64),
+        ))
+        result = {item.stage: item for item in evaluate_approved(records)}
         self.assertFalse(result["player"].ready)
         self.assertFalse(result["map"].ready)
         self.assertFalse(result["movement"].ready)
@@ -120,14 +137,17 @@ class EvidenceGateTests(unittest.TestCase):
 
     def test_input_order_does_not_change_results(self):
         items = [evidence("handshake"), evidence("transport"),
-                 evidence("framing"), evidence("serialization")]
+                 evidence("framing", trace_sha256="1" * 64),
+                 evidence("framing", trace_sha256="2" * 64),
+                 evidence("serialization")]
         self.assertEqual(evaluate_approved(items),
                          evaluate_approved(list(reversed(items))))
 
     def test_mixed_artifacts_cannot_be_combined_implicitly(self):
         records = [
             evidence("transport", artifact_sha256="a" * 64),
-            evidence("framing", artifact_sha256="a" * 64),
+            evidence("framing", artifact_sha256="a" * 64, trace_sha256="1" * 64),
+            evidence("framing", artifact_sha256="a" * 64, trace_sha256="2" * 64),
             evidence("serialization", artifact_sha256="b" * 64),
             evidence("handshake", artifact_sha256="b" * 64),
             evidence("login", artifact_sha256="b" * 64),
@@ -138,7 +158,8 @@ class EvidenceGateTests(unittest.TestCase):
     def test_explicit_artifact_selection_keeps_prerequisites_isolated(self):
         records = [
             evidence("transport", artifact_sha256="a" * 64),
-            evidence("framing", artifact_sha256="a" * 64),
+            evidence("framing", artifact_sha256="a" * 64, trace_sha256="1" * 64),
+            evidence("framing", artifact_sha256="a" * 64, trace_sha256="2" * 64),
             evidence("serialization", artifact_sha256="b" * 64),
             evidence("handshake", artifact_sha256="b" * 64),
             evidence("login", artifact_sha256="b" * 64),
@@ -211,7 +232,11 @@ class EvidenceGateTests(unittest.TestCase):
 
 
     def test_record_collection_is_snapshotted_before_topic_aggregation(self):
-        records = [evidence(topic) for topic in STAGES[:5]]
+        records = [evidence(topic) for topic in STAGES[:5] if topic != "framing"]
+        records.extend((
+            evidence("framing", trace_sha256="1" * 64),
+            evidence("framing", trace_sha256="2" * 64),
+        ))
         approved = tuple(evidence_record_digest(record) for record in records)
         original_digest = evidence_record_digest
         calls = 0
@@ -242,6 +267,28 @@ class EvidenceGateTests(unittest.TestCase):
         self.assertTrue(by_stage["handshake"].ready)
         self.assertTrue(by_stage["login"].ready)
         self.assertFalse(by_stage["session"].ready)
+
+    def test_single_framing_trace_does_not_unlock_framing(self):
+        records = [evidence("transport"),
+                   evidence("framing", trace_sha256="1" * 64)]
+        result = {item.stage: item for item in evaluate_approved(records)}
+        self.assertTrue(result["transport"].ready)
+        self.assertFalse(result["framing"].ready)
+        self.assertEqual(result["framing"].missing, ("framing",))
+
+    def test_repeated_same_trace_digest_does_not_count_twice(self):
+        records = [evidence("transport"),
+                   evidence("framing", trace_sha256="1" * 64),
+                   evidence("framing", trace_sha256="1" * 64)]
+        result = {item.stage: item for item in evaluate_approved(records)}
+        self.assertFalse(result["framing"].ready)
+
+    def test_trace_digest_is_validated_and_bound_into_record_digest(self):
+        with self.assertRaisesRegex(EvidenceError, "trace_sha256"):
+            evidence("framing", trace_sha256="BAD")
+        first = evidence("framing", trace_sha256="1" * 64)
+        second = evidence("framing", trace_sha256="2" * 64)
+        self.assertNotEqual(evidence_record_digest(first), evidence_record_digest(second))
 
     def test_default_gate_requires_explicit_digest_approval(self):
         record = evidence("transport")
@@ -298,7 +345,16 @@ class EvidenceGateTests(unittest.TestCase):
             evaluate_evidence([record])
 
     def test_gate_uses_validated_record_copies_during_concurrent_mutation(self):
-        records = [evidence(topic) for topic in STAGES[:4]]
+        records = [
+            evidence(
+                topic,
+                trace_sha256=("1" * 64 if topic == "framing" else None),
+            )
+            for topic in STAGES[:4]
+        ]
+        # Framing needs two distinct trace fingerprints before the handshake
+        # assertion below can legitimately be ready.
+        records.append(evidence("framing", trace_sha256="2" * 64))
         mutable_candidate = Evidence(
             "transport",
             "a" * 64,
