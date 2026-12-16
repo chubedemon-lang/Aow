@@ -160,6 +160,8 @@ def _file_identity(path):
     TOCTOU guarantee on every platform.
     """
     info = os.stat(path, follow_symlinks=False)
+    if stat.S_ISLNK(info.st_mode):
+        raise DomainAuditError("database symlinks are not accepted")
     if not stat.S_ISREG(info.st_mode):
         raise DomainAuditError("database path is not a regular file")
     return info.st_dev, info.st_ino
