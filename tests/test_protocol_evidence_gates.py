@@ -27,11 +27,14 @@ def evidence(topic, verified=True, artifact_sha256="a" * 64,
 
 def evaluate_approved(records, artifact_sha256=None):
     """Test helper explicitly approves these exact synthetic records."""
-    approved = tuple(
+    # Identical records intentionally produce identical approval digests.
+    # Keep the allowlist unique while leaving duplicate trace records visible
+    # to the gate, which must count distinct trace fingerprints only.
+    approved = tuple(dict.fromkeys(
         evidence_record_digest(record)
         for record in records
         if type(record) is Evidence and record.verified
-    )
+    ))
     return evaluate_evidence(
         records,
         artifact_sha256=artifact_sha256,
@@ -342,7 +345,16 @@ class EvidenceGateTests(unittest.TestCase):
             evaluate_evidence([record])
 
     def test_gate_uses_validated_record_copies_during_concurrent_mutation(self):
-        records = [evidence(topic) for topic in STAGES[:4]]
+        records = [
+            evidence(
+                topic,
+                trace_sha256=("1" * 64 if topic == "framing" else None),
+            )
+            for topic in STAGES[:4]
+        ]
+        # Framing needs two distinct trace fingerprints before the handshake
+        # assertion below can legitimately be ready.
+        records.append(evidence("framing", trace_sha256="2" * 64))
         mutable_candidate = Evidence(
             "transport",
             "a" * 64,
