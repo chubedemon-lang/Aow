@@ -181,7 +181,8 @@ class TransportTests(unittest.TestCase):
 
 
 
-def authorized_evidence(topic, artifact_sha256="a" * 64, method="authorized_local_test"):
+def authorized_evidence(topic, artifact_sha256="a" * 64,
+                        method="authorized_local_test", trace_sha256=None):
     return Evidence(
         topic,
         artifact_sha256,
@@ -190,7 +191,16 @@ def authorized_evidence(topic, artifact_sha256="a" * 64, method="authorized_loca
         True,
         "tests/test_transport.py",
         "python -m unittest discover -s tests -p test_transport.py -v",
+        trace_sha256=trace_sha256,
     )
+
+
+def framing_evidence(artifact_sha256="a" * 64):
+    """Two distinct trace fingerprints for positive-path gate tests only."""
+    return [
+        authorized_evidence("framing", artifact_sha256, trace_sha256="1" * 64),
+        authorized_evidence("framing", artifact_sha256, trace_sha256="2" * 64),
+    ]
 
 
 def approved_digests(records):
@@ -231,7 +241,7 @@ class EvidenceGatedTransportTests(unittest.TestCase):
     def test_partial_approved_prefix_reports_only_missing_stages(self):
         records = [
             authorized_evidence("transport"),
-            authorized_evidence("framing"),
+            *framing_evidence(),
         ]
         with self.assertRaises(UnverifiedProtocolError) as caught:
             self.make_adapter(records)
@@ -240,7 +250,7 @@ class EvidenceGatedTransportTests(unittest.TestCase):
     def test_default_gate_requires_transport_framing_and_serialization(self):
         records = [
             authorized_evidence("transport"),
-            authorized_evidence("framing"),
+            *framing_evidence(),
             authorized_evidence("serialization"),
             authorized_evidence("handshake"),
         ]
@@ -257,8 +267,10 @@ class EvidenceGatedTransportTests(unittest.TestCase):
 
     def test_login_gate_cannot_skip_handshake(self):
         records = [
-            authorized_evidence(stage)
-            for stage in ("transport", "framing", "serialization", "login")
+            authorized_evidence("transport"),
+            *framing_evidence(),
+            authorized_evidence("serialization"),
+            authorized_evidence("login"),
         ]
         with self.assertRaises(UnverifiedProtocolError) as caught:
             self.make_adapter(records, required_through="login")
@@ -266,8 +278,11 @@ class EvidenceGatedTransportTests(unittest.TestCase):
 
     def test_login_gate_requires_the_complete_ordered_prefix(self):
         records = [
-            authorized_evidence(stage)
-            for stage in ("transport", "framing", "serialization", "handshake", "login")
+            authorized_evidence("transport"),
+            *framing_evidence(),
+            authorized_evidence("serialization"),
+            authorized_evidence("handshake"),
+            authorized_evidence("login"),
         ]
         adapter = self.make_adapter(records, required_through="login")
         self.assertTrue(adapter.configured)
@@ -284,7 +299,7 @@ class EvidenceGatedTransportTests(unittest.TestCase):
     def test_mixed_artifact_evidence_cannot_fill_a_missing_stage(self):
         records = [
             authorized_evidence("transport", artifact_sha256="a" * 64),
-            authorized_evidence("framing", artifact_sha256="a" * 64),
+            *framing_evidence("a" * 64),
             authorized_evidence("serialization", artifact_sha256="b" * 64),
         ]
         with self.assertRaises(UnverifiedProtocolError) as caught:
@@ -297,7 +312,7 @@ class EvidenceGatedTransportTests(unittest.TestCase):
             authorized_evidence("framing"),
             authorized_evidence("serialization"),
         ]
-        approved = approved_digests(records[:2])
+        approved = approved_digests(records[:-1])
         with self.assertRaises(UnverifiedProtocolError) as caught:
             EvidenceGatedTransportAdapter(
                 records=records,
@@ -328,8 +343,9 @@ class EvidenceGatedTransportTests(unittest.TestCase):
 
     def test_adapter_uses_one_snapshot_when_caller_collections_change_after_gate(self):
         records = [
-            authorized_evidence(stage)
-            for stage in ("transport", "framing", "serialization")
+            authorized_evidence("transport"),
+            *framing_evidence(),
+            authorized_evidence("serialization"),
         ]
         approvals = list(approved_digests(records))
         original_evaluate = transport_module.evaluate_evidence
