@@ -507,7 +507,11 @@ class SqliteSessionStore:
                 raise SessionError("invalid session store") from None
             if not schema_valid:
                 raise SessionError("invalid session store")
-            if self.db.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
+            try:
+                quick_check = self.db.execute("PRAGMA quick_check").fetchall()
+            except sqlite3.Error:
+                raise SessionError("invalid session store") from None
+            if quick_check != [("ok",)]:
                 raise SessionError("invalid session store")
 
             duplicate_digest = self.db.execute(
