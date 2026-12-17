@@ -127,6 +127,45 @@ class SqliteShopStoreTests(unittest.TestCase):
             0,
         )
 
+    def test_nested_purchase_failure_rolls_back_only_its_savepoint(self):
+        self.db.execute("CREATE TABLE caller_work (value TEXT NOT NULL)")
+        self.db.execute("CREATE TRIGGER reject_shop_inventory_receipt "
+                        "BEFORE INSERT ON inventory_mutations "
+                        "WHEN NEW.request_id LIKE 'shop-%' "
+                        "BEGIN SELECT RAISE(ABORT, 'injected shop receipt failure'); END")
+
+        self.db.execute("BEGIN IMMEDIATE")
+        self.db.execute("INSERT INTO caller_work(value) VALUES ('keep')")
+        with self.assertRaisesRegex(sqlite3.IntegrityError,
+                                    "injected shop receipt failure"):
+            self.shop.purchase(
+                "hero", "nested-failure", 0, 0, "potion-pack", 2
+            )
+
+        self.assertTrue(self.db.in_transaction)
+        self.assertEqual(
+            self.db.execute(
+                "SELECT currency, revision FROM player_state_snapshots "
+                "WHERE character_id='hero'"
+            ).fetchone(),
+            (100, 0),
+        )
+        self.assertEqual(self.inventory.get("hero").items, ())
+        self.assertEqual(self.inventory.get("hero").revision, 0)
+        self.assertEqual(
+            self.db.execute("SELECT count(*) FROM shop_purchase_receipts").fetchone()[0],
+            0,
+        )
+        self.db.commit()
+
+        self.assertEqual(
+            self.db.execute("SELECT value FROM caller_work").fetchall(),
+            [("keep",)],
+        )
+        self.db.execute("DROP TRIGGER reject_shop_inventory_receipt")
+        self.assertEqual(self.shop.verify_integrity()["purchases"], 0)
+        self.assertFalse(self.db.in_transaction)
+
     def test_purchase_rejects_real_player_snapshot_without_coercion(self):
         self.db.execute(
             "UPDATE player_state_snapshots SET level=3.5 WHERE character_id='hero'"
