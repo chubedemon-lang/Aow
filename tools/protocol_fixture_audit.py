@@ -142,11 +142,28 @@ def _read_regular_file_no_follow(path, max_bytes):
             or len(content) != opened.st_size
         ):
             raise FixtureAuditError("fixture changed while it was being read")
-        return bytes(content)
     except OSError as exc:
+        try:
+            os.close(descriptor)
+        except OSError:
+            pass
         raise FixtureAuditError("fixture file could not be read safely") from exc
-    finally:
-        os.close(descriptor)
+    except BaseException:
+        # Preserve the primary validation/read failure if descriptor cleanup
+        # also fails. The descriptor state is then left to the operating system.
+        try:
+            os.close(descriptor)
+        except OSError:
+            pass
+        raise
+    else:
+        try:
+            os.close(descriptor)
+        except OSError as exc:
+            raise FixtureAuditError(
+                "fixture descriptor could not be closed safely"
+            ) from exc
+        return bytes(content)
 
 
 def _unique_object(pairs):
