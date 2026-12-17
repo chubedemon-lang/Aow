@@ -645,8 +645,11 @@ class SqliteShopStore:
             separators=(",", ":"), ensure_ascii=True,
         )
         owns_transaction = not self.db.in_transaction
+        savepoint = "shop_purchase_operation"
         if owns_transaction:
             self.db.execute("BEGIN IMMEDIATE")
+        else:
+            self.db.execute("SAVEPOINT " + savepoint)
         try:
             previous = self.db.execute(
                 """SELECT character_id, payload_json, result_json,
@@ -677,6 +680,8 @@ class SqliteShopStore:
                 )
                 if owns_transaction:
                     self.db.commit()
+                else:
+                    self.db.execute("RELEASE SAVEPOINT " + savepoint)
                 return result
 
             offer = self.offers.get(offer_id)
@@ -820,8 +825,15 @@ class SqliteShopStore:
             )
             if owns_transaction:
                 self.db.commit()
+            else:
+                self.db.execute("RELEASE SAVEPOINT " + savepoint)
             return result
         except BaseException:
             if owns_transaction:
                 self.db.rollback()
+            else:
+                try:
+                    self.db.execute("ROLLBACK TO SAVEPOINT " + savepoint)
+                finally:
+                    self.db.execute("RELEASE SAVEPOINT " + savepoint)
             raise
