@@ -271,18 +271,20 @@ def _open_audit_snapshot(database):
                 pass
         raise
     finally:
+        # Capture the exception already unwinding through this finally block
+        # before entering the close handler. sys.exc_info() inside that handler
+        # would describe the close exception itself, not the earlier failure.
+        import sys
+        active_error = sys.exc_info()[0]
         try:
             source.close()
         except Exception as exc:
-            # Preserve an earlier backup/configuration error. On the success
-            # path, a failed source close must not be silently reported as a
-            # completed audit.
             if snapshot is not None:
                 try:
                     snapshot.close()
                 except Exception:
                     pass
-            if not __import__("sys").exc_info()[0]:
+            if active_error is None:
                 raise DomainAuditError(
                     "SQLite domain connection could not be closed"
                 ) from exc
