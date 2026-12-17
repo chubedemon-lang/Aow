@@ -94,9 +94,12 @@ class InventoryLedgerTests(unittest.TestCase):
             pass
 
         hostile = HostileString("potion")
+        hostile_player = HostileString("alice")
         for operation in (
             lambda: self.ledger.grant("alice", hostile, 1),
             lambda: self.ledger.consume("alice", hostile, 1),
+            lambda: self.ledger.grant(hostile_player, "potion", 1),
+            lambda: self.ledger.consume(hostile_player, "potion", 1),
             lambda: self.ledger.snapshot(HostileString("alice")),
             lambda: ItemDefinition(hostile, 1),
             lambda: InventoryLedger(HostileCatalog(), 2),
