@@ -790,6 +790,9 @@ class SqliteShopStoreTests(unittest.TestCase):
             self.db.execute("SELECT count(*) FROM shop_purchase_receipts").fetchone()[0],
             0,
         )
+        # Releasing a savepoint does not end the caller's outer transaction.
+        self.assertTrue(self.db.in_transaction)
+        self.db.rollback()
         self.assertFalse(self.db.in_transaction)
 
 
