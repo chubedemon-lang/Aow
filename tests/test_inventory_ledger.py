@@ -65,6 +65,22 @@ class InventoryLedgerTests(unittest.TestCase):
             with self.assertRaises(InventoryError):
                 self.ledger.grant(player, item, 1)
 
+    def test_non_string_item_ids_are_rejected_without_type_errors(self):
+        for item_id in (None, 1, [], {}):
+            with self.subTest(item_id=item_id), self.assertRaises(InventoryError):
+                self.ledger.grant("alice", item_id, 1)
+            with self.subTest(item_id=item_id), self.assertRaises(InventoryError):
+                self.ledger.consume("alice", item_id, 1)
+
+    def test_catalog_rejects_non_definitions_with_domain_error(self):
+        for catalog in (
+            {"potion": None},
+            {"potion": object()},
+            {1: ItemDefinition("potion", 1)},
+        ):
+            with self.subTest(catalog=catalog), self.assertRaises(InventoryError):
+                InventoryLedger(catalog, 2)
+
     def test_invalid_catalog_and_limits(self):
         with self.assertRaises(InventoryError):
             InventoryLedger({"wrong": ItemDefinition("potion", 1)}, 2)
