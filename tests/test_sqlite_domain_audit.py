@@ -617,23 +617,16 @@ class SqliteDomainAuditTests(unittest.TestCase):
                 _open_audit_snapshot(self.path)
 
     def test_audit_snapshot_preserves_backup_error_when_source_close_fails(self):
-        class CloseFailureConnection:
-            def __init__(self, connection):
-                self.connection = connection
-
-            def __getattr__(self, name):
-                return getattr(self.connection, name)
+        class BackupAndCloseFailureConnection:
+            def backup(self, _destination):
+                raise sqlite3.OperationalError("simulated backup failure")
 
             def close(self):
                 raise sqlite3.OperationalError("simulated source close failure")
 
-        real_open = _open_read_only
         with patch(
             "tools.sqlite_domain_audit._open_read_only",
-            side_effect=lambda path: CloseFailureConnection(real_open(path)),
-        ), patch(
-            "tools.sqlite_domain_audit.sqlite3.connect",
-            side_effect=sqlite3.OperationalError("simulated snapshot failure"),
+            return_value=BackupAndCloseFailureConnection(),
         ):
             with self.assertRaisesRegex(
                 DomainAuditError,
