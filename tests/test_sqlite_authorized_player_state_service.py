@@ -269,5 +269,73 @@ class SqliteAuthorizedPlayerStateServiceTests(unittest.TestCase):
 
         self.assertFalse(self.db.in_transaction)
 
+
+    def test_revocation_commit_wins_before_waiting_player_state_mutation(self):
+        self.service.create_snapshot(self.owner_token, 101, currency=10)
+        revoke_db = sqlite3.connect(
+            self.path, timeout=10, isolation_level=None
+        )
+        self.addCleanup(revoke_db.close)
+        revoke_db.execute("BEGIN IMMEDIATE")
+        digest = __import__("hashlib").sha256(
+            self.owner_token.encode("ascii")
+        ).digest()
+        revoke_db.execute(
+            "DELETE FROM durable_sessions WHERE token_hash=?", (digest,)
+        )
+        self.assertEqual(revoke_db.execute("SELECT changes()").fetchone()[0], 1)
+
+        started = threading.Event()
+        mutation_begin_attempted = threading.Event()
+        finished = threading.Event()
+        outcome = {}
+
+        def trace_mutator(sql):
+            if sql.strip().upper() == "BEGIN IMMEDIATE":
+                mutation_begin_attempted.set()
+
+        self.db.set_trace_callback(trace_mutator)
+
+        def mutate():
+            started.set()
+            try:
+                outcome["result"] = self.service.apply(
+                    self.owner_token, 101, "revocation-first-player", 0,
+                    experience_delta=5,
+                )
+            except BaseException as exc:
+                outcome["error"] = exc
+            finally:
+                finished.set()
+
+        worker = threading.Thread(target=mutate)
+        worker.start()
+        self.assertTrue(started.wait(5))
+        self.assertTrue(mutation_begin_attempted.wait(5))
+        try:
+            self.assertFalse(
+                finished.wait(0.2),
+                "player mutation must wait for the revocation writer",
+            )
+        finally:
+            revoke_db.commit()
+            worker.join(5)
+            self.db.set_trace_callback(None)
+        worker.join(5)
+        self.assertFalse(worker.is_alive())
+        self.assertIsInstance(outcome.get("error"), SessionError)
+        self.assertNotIn("result", outcome)
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM player_state_mutations"
+            ).fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            self.service.players.get("101"),
+            PlayerSnapshot("101", 1, 0, 10, 0),
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
