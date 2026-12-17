@@ -124,5 +124,28 @@ class QuestAwardTests(unittest.TestCase):
         self.assertEqual(self.ledger.balance("p", "gem"), _MAX_SQLITE_INTEGER)
 
 
+    def test_commit_failure_rolls_back_award_key_receipt_and_balance(self):
+        def deny_commit(action, arg1, arg2, database, trigger):
+            if action == sqlite3.SQLITE_TRANSACTION and arg1 == "COMMIT":
+                return sqlite3.SQLITE_DENY
+            return sqlite3.SQLITE_OK
+
+        self.db.set_authorizer(deny_commit)
+        try:
+            with self.assertRaises(sqlite3.DatabaseError):
+                self.ledger.grant_quest_once("commit-fail", "p", 9, "gem", 2)
+        finally:
+            self.db.set_authorizer(None)
+
+        self.assertFalse(self.db.in_transaction)
+        self.assertEqual(self.ledger.balance("p", "gem"), 0)
+        self.assertEqual(
+            self.db.execute("SELECT count(*) FROM quest_award_keys").fetchone()[0], 0
+        )
+        self.assertEqual(
+            self.db.execute("SELECT count(*) FROM reward_receipts").fetchone()[0], 0
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
