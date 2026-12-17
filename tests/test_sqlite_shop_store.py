@@ -760,5 +760,38 @@ class SqliteShopStoreTests(unittest.TestCase):
         self.assertEqual(inventory.get("hero").count("potion"), 1)
 
 
+    def test_nested_purchase_preserves_caller_savepoint_with_same_name(self):
+        self.db.execute("CREATE TABLE caller_work (value TEXT NOT NULL)")
+        self.db.execute("BEGIN IMMEDIATE")
+        self.db.execute("SAVEPOINT shop_purchase_operation")
+        self.db.execute("INSERT INTO caller_work(value) VALUES ('temporary')")
+
+        purchase = self.shop.purchase(
+            "hero", "same-savepoint-name", 0, 0, "potion-pack", 1
+        )
+
+        self.assertFalse(purchase.replayed)
+        self.assertTrue(self.db.in_transaction)
+        self.assertEqual(purchase.player.currency, 88)
+        self.assertEqual(self.inventory.get("hero").count("potion"), 1)
+
+        # Releasing the shop's inner savepoint must not release the caller's
+        # same-named outer savepoint. Rolling the caller savepoint back should
+        # undo both its own work and the still-uncommitted shop purchase.
+        self.db.execute("ROLLBACK TO SAVEPOINT shop_purchase_operation")
+        self.db.execute("RELEASE SAVEPOINT shop_purchase_operation")
+
+        self.assertEqual(
+            self.db.execute("SELECT value FROM caller_work").fetchall(), []
+        )
+        self.assertEqual(self.players.get("hero").currency, 100)
+        self.assertEqual(self.inventory.get("hero").items, ())
+        self.assertEqual(
+            self.db.execute("SELECT count(*) FROM shop_purchase_receipts").fetchone()[0],
+            0,
+        )
+        self.assertFalse(self.db.in_transaction)
+
+
 if __name__ == "__main__":
     unittest.main()
