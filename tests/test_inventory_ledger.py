@@ -81,6 +81,32 @@ class InventoryLedgerTests(unittest.TestCase):
             with self.subTest(catalog=catalog), self.assertRaises(InventoryError):
                 InventoryLedger(catalog, 2)
 
+    def test_hostile_subclasses_are_rejected_before_user_hooks_run(self):
+        class HostileString(str):
+            def strip(self):
+                raise AssertionError("custom strip hook must not run")
+
+        class HostileCatalog(dict):
+            def items(self):
+                raise AssertionError("custom items hook must not run")
+
+        class SpecializedDefinition(ItemDefinition):
+            pass
+
+        hostile = HostileString("potion")
+        for operation in (
+            lambda: self.ledger.grant("alice", hostile, 1),
+            lambda: self.ledger.consume("alice", hostile, 1),
+            lambda: self.ledger.snapshot(HostileString("alice")),
+            lambda: ItemDefinition(hostile, 1),
+            lambda: InventoryLedger(HostileCatalog(), 2),
+            lambda: InventoryLedger(
+                {"potion": SpecializedDefinition("potion", 1)}, 2
+            ),
+        ):
+            with self.subTest(operation=operation), self.assertRaises(InventoryError):
+                operation()
+
     def test_invalid_catalog_and_limits(self):
         with self.assertRaises(InventoryError):
             InventoryLedger({"wrong": ItemDefinition("potion", 1)}, 2)
