@@ -15,7 +15,7 @@ class ItemDefinition:
     stack_limit: int
 
     def __post_init__(self):
-        if not isinstance(self.item_id, str) or not self.item_id.strip():
+        if type(self.item_id) is not str or not self.item_id.strip():
             raise InventoryError("item_id required")
         if type(self.stack_limit) is not int or self.stack_limit < 1:
             raise InventoryError("stack_limit must be positive integer")
@@ -25,25 +25,31 @@ class InventoryLedger:
     def __init__(self, catalog: dict[str, ItemDefinition], slot_limit: int):
         if type(slot_limit) is not int or slot_limit < 1:
             raise InventoryError("slot_limit must be positive integer")
-        if not isinstance(catalog, dict) or any(
-            key != item.item_id for key, item in catalog.items()
+        if type(catalog) is not dict or any(
+            type(key) is not str
+            or type(item) is not ItemDefinition
+            or key != item.item_id
+            for key, item in catalog.items()
         ):
-            raise InventoryError("catalog keys must match definitions")
+            raise InventoryError("catalog keys must match item definitions")
         self._catalog = dict(catalog)
         self.slot_limit = slot_limit
         self._players: dict[str, dict[str, int]] = {}
 
     def _validate(self, player_id: str, item_id: str, quantity: int) -> ItemDefinition:
-        if not isinstance(player_id, str) or not player_id.strip():
+        if type(player_id) is not str or not player_id.strip():
             raise InventoryError("player_id required")
-        if item_id not in self._catalog:
+        if type(item_id) is not str or not item_id:
+            raise InventoryError("item_id required")
+        definition = self._catalog.get(item_id)
+        if definition is None:
             raise InventoryError("unknown item")
         if type(quantity) is not int or quantity < 1:
             raise InventoryError("quantity must be positive integer")
-        return self._catalog[item_id]
+        return definition
 
     def snapshot(self, player_id: str) -> dict[str, int]:
-        if not isinstance(player_id, str) or not player_id.strip():
+        if type(player_id) is not str or not player_id.strip():
             raise InventoryError("player_id required")
         return dict(self._players.get(player_id, {}))
 
