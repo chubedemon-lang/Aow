@@ -147,5 +147,28 @@ class QuestAwardTests(unittest.TestCase):
         )
 
 
+    def test_trigger_added_after_construction_is_rejected_before_award(self):
+        self.db.execute("""
+            CREATE TRIGGER late_quest_award_guard
+            BEFORE INSERT ON quest_award_keys
+            BEGIN
+                SELECT RAISE(ABORT, 'late trigger must not run');
+            END
+        """)
+        self.db.commit()
+
+        with self.assertRaisesRegex(RewardConflict, "unexpected reward ledger trigger"):
+            self.ledger.grant_quest_once("late-trigger", "p", 12, "gem", 4)
+
+        self.assertFalse(self.db.in_transaction)
+        self.assertEqual(self.ledger.balance("p", "gem"), 0)
+        self.assertEqual(
+            self.db.execute("SELECT count(*) FROM quest_award_keys").fetchone()[0], 0
+        )
+        self.assertEqual(
+            self.db.execute("SELECT count(*) FROM reward_receipts").fetchone()[0], 0
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
