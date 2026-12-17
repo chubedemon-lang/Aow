@@ -462,6 +462,52 @@ class ProtocolFixtureAuditTests(unittest.TestCase):
             result = inspect_fixture_file(str(path), expected_apk_sha256=APK_SHA256)
             self.assertEqual(result["status"], "candidate_analysis_only")
 
+    def test_private_file_reader_fails_closed_when_descriptor_close_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "private-fixture.json"
+            path.write_bytes(fixture_bytes([frame(b"x")]))
+            real_close = os.close
+
+            def close_then_fail(descriptor):
+                real_close(descriptor)
+                raise OSError("synthetic close failure")
+
+            with patch(
+                "tools.protocol_fixture_audit.os.close",
+                side_effect=close_then_fail,
+            ):
+                with self.assertRaisesRegex(
+                    FixtureAuditError,
+                    "fixture descriptor could not be closed safely",
+                ):
+                    inspect_fixture_file(
+                        str(path), expected_apk_sha256=APK_SHA256
+                    )
+
+    def test_private_file_reader_preserves_read_error_when_close_also_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "private-fixture.json"
+            path.write_bytes(fixture_bytes([frame(b"x")]))
+            real_close = os.close
+
+            def close_then_fail(descriptor):
+                real_close(descriptor)
+                raise OSError("synthetic close failure")
+
+            with patch(
+                "tools.protocol_fixture_audit.os.read",
+                side_effect=OSError("synthetic read failure"),
+            ), patch(
+                "tools.protocol_fixture_audit.os.close",
+                side_effect=close_then_fail,
+            ):
+                with self.assertRaisesRegex(
+                    FixtureAuditError, "fixture file could not be read safely"
+                ):
+                    inspect_fixture_file(
+                        str(path), expected_apk_sha256=APK_SHA256
+                    )
+
     def test_private_file_reader_rejects_symlink(self):
         if not hasattr(os, "O_NOFOLLOW"):
             self.skipTest("O_NOFOLLOW is unavailable")
