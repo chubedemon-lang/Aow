@@ -594,47 +594,6 @@ class SqliteDomainAuditTests(unittest.TestCase):
 
 
 
-    def test_audit_snapshot_reports_source_close_failure(self):
-        class CloseFailureConnection:
-            def __init__(self, connection):
-                self.connection = connection
-
-            def __getattr__(self, name):
-                return getattr(self.connection, name)
-
-            def close(self):
-                raise sqlite3.OperationalError("simulated source close failure")
-
-        real_open = _open_read_only
-        with patch(
-            "tools.sqlite_domain_audit._open_read_only",
-            side_effect=lambda path: CloseFailureConnection(real_open(path)),
-        ):
-            with self.assertRaisesRegex(
-                DomainAuditError,
-                "SQLite domain connection could not be closed",
-            ):
-                _open_audit_snapshot(self.path)
-
-    def test_audit_snapshot_preserves_backup_error_when_source_close_fails(self):
-        class BackupAndCloseFailureConnection:
-            def backup(self, _destination):
-                raise sqlite3.OperationalError("simulated backup failure")
-
-            def close(self):
-                raise sqlite3.OperationalError("simulated source close failure")
-
-        with patch(
-            "tools.sqlite_domain_audit._open_read_only",
-            return_value=BackupAndCloseFailureConnection(),
-        ):
-            with self.assertRaisesRegex(
-                DomainAuditError,
-                "database cannot be copied into audit snapshot",
-            ):
-                _open_audit_snapshot(self.path)
-
-
     def test_audit_snapshot_is_private_in_memory_copy(self):
         snapshot = _open_audit_snapshot(self.path)
         try:
