@@ -170,5 +170,43 @@ class QuestAwardTests(unittest.TestCase):
         )
 
 
+    def test_late_trigger_rejection_preserves_caller_savepoint_work(self):
+        self.db.execute("CREATE TABLE caller_work (value INTEGER)")
+        self.db.commit()
+        self.db.execute("BEGIN")
+        self.db.execute("INSERT INTO caller_work VALUES (17)")
+        self.db.execute("""
+            CREATE TRIGGER late_quest_award_guard
+            BEFORE INSERT ON quest_award_keys
+            BEGIN
+                SELECT RAISE(ABORT, 'late trigger must not run');
+            END
+        """)
+
+        with self.assertRaisesRegex(RewardConflict, "unexpected reward ledger trigger"):
+            self.ledger.grant_quest_once("nested-late-trigger", "p", 13, "gem", 5)
+
+        self.assertTrue(self.db.in_transaction)
+        self.assertEqual(
+            self.db.execute("SELECT value FROM caller_work").fetchone()[0], 17
+        )
+        self.assertEqual(
+            self.db.execute("SELECT count(*) FROM quest_award_keys").fetchone()[0], 0
+        )
+        self.assertEqual(
+            self.db.execute("SELECT count(*) FROM reward_receipts").fetchone()[0], 0
+        )
+        self.assertEqual(self.ledger.balance("p", "gem"), 0)
+
+        self.db.commit()
+        self.assertEqual(
+            self.db.execute("SELECT value FROM caller_work").fetchone()[0], 17
+        )
+        self.assertEqual(self.db.execute(
+            "SELECT count(*) FROM sqlite_master WHERE type='trigger' "
+            "AND name='late_quest_award_guard'"
+        ).fetchone()[0], 1)
+
+
 if __name__ == "__main__":
     unittest.main()
