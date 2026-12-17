@@ -127,6 +127,29 @@ class SqliteShopStoreTests(unittest.TestCase):
             0,
         )
 
+    def test_nested_purchase_success_keeps_caller_transaction_open(self):
+        self.db.execute("CREATE TABLE caller_work (value TEXT NOT NULL)")
+        self.db.execute("BEGIN IMMEDIATE")
+        self.db.execute("INSERT INTO caller_work(value) VALUES ('keep')")
+
+        purchase = self.shop.purchase(
+            "hero", "nested-success", 0, 0, "potion-pack", 2
+        )
+
+        self.assertFalse(purchase.replayed)
+        self.assertTrue(self.db.in_transaction)
+        self.assertEqual(purchase.total, 24)
+        self.assertEqual(purchase.player.currency, 76)
+        self.assertEqual(purchase.inventory.count("potion"), 2)
+        self.db.commit()
+
+        self.assertEqual(
+            self.db.execute("SELECT value FROM caller_work").fetchall(),
+            [("keep",)],
+        )
+        self.assertEqual(self.shop.verify_integrity()["purchases"], 1)
+        self.assertFalse(self.db.in_transaction)
+
     def test_nested_purchase_failure_rolls_back_only_its_savepoint(self):
         self.db.execute("CREATE TABLE caller_work (value TEXT NOT NULL)")
         self.db.execute("CREATE TRIGGER reject_shop_inventory_receipt "
