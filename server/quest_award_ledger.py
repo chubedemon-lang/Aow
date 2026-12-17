@@ -36,6 +36,9 @@ class QuestAwardLedger(SqliteRewardLedger):
         else:
             self.db.execute("SAVEPOINT quest_award_once")
         try:
+            # Recheck after acquiring the write lock: triggers may have been
+            # attached after construction and must not alter award semantics.
+            self._reject_unexpected_triggers()
             key = self.db.execute(
                 "SELECT request_id, quantity FROM quest_award_keys WHERE player_id=? AND quest_id=? AND item_id=?",
                 (player_id, quest_id, item_id)).fetchone()
