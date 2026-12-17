@@ -676,6 +676,32 @@ class SqliteSessionStoreTests(unittest.TestCase):
         with self.assertRaises(SessionError):
             self.store.resolve(expired)
 
+    def test_verify_integrity_normalizes_quick_check_sqlite_errors(self):
+        token = self.store.issue(104)
+        digest = hashlib.sha256(token.encode("ascii")).digest()
+
+        def deny_quick_check(action, argument1, argument2, database_name, trigger_name):
+            if action == sqlite3.SQLITE_PRAGMA and argument1 == "quick_check":
+                return sqlite3.SQLITE_DENY
+            return sqlite3.SQLITE_OK
+
+        self.db.set_authorizer(deny_quick_check)
+        try:
+            with self.assertRaisesRegex(SessionError, "invalid session store"):
+                self.store.verify_integrity()
+        finally:
+            self.db.set_authorizer(None)
+
+        self.assertFalse(self.db.in_transaction)
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM durable_sessions WHERE token_hash=?",
+                (digest,),
+            ).fetchone()[0],
+            1,
+        )
+
+
     def test_verify_integrity_rejects_future_dated_session_without_mutating_it(self):
         token = self.store.issue(103)
         digest = hashlib.sha256(token.encode("ascii")).digest()
