@@ -274,6 +274,35 @@ class SqlitePlayerStateStoreTests(unittest.TestCase):
         self.assertEqual(self.store.get("hero").currency, 90)
         self.assertEqual(self.store.get("hero").revision, 1)
 
+    def test_commit_failure_rolls_back_snapshot_and_mutation_receipt(self):
+        self.store.create("hero", currency=40)
+
+        def deny_commit(action, arg1, arg2, database, trigger):
+            if action == sqlite3.SQLITE_TRANSACTION and arg1 == "COMMIT":
+                return sqlite3.SQLITE_DENY
+            return sqlite3.SQLITE_OK
+
+        self.db.set_authorizer(deny_commit)
+        try:
+            with self.assertRaises(sqlite3.DatabaseError):
+                self.store.apply(
+                    "hero", "commit-denied", 0, currency_delta=-7
+                )
+        finally:
+            self.db.set_authorizer(None)
+
+        self.assertFalse(self.db.in_transaction)
+        self.assertEqual(
+            self.store.get("hero").currency, 40
+        )
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM player_state_mutations "
+                "WHERE request_id='commit-denied'"
+            ).fetchone()[0],
+            0,
+        )
+
     def test_verify_integrity_accepts_initial_and_mutated_snapshots(self):
         self.store.create("hero", level=4, experience=20, currency=100)
         self.store.create("other", level=2, experience=7, currency=3)
