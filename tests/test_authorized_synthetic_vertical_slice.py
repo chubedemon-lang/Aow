@@ -1340,5 +1340,43 @@ class AuthorizedSyntheticVerticalSliceTests(unittest.TestCase):
         )
 
 
+    def test_expired_session_cannot_award_quest_inventory(self):
+        """An expired bearer token cannot create a quest item or award receipt."""
+        bootstrap = self.characters.create_with_initial_state(
+            self.alice.token, "Alice", level=2, experience=17
+        )
+        character_id = bootstrap.character.character_id
+        self.inventory.create(
+            self.alice.token, character_id, capacity=4, max_stack=10
+        )
+
+        # The quest award service shares the same durable session authority.
+        self.now[0] += 301
+        with self.assertRaises(SessionError):
+            self.quest_awards.grant_once(
+                self.alice.token,
+                character_id,
+                "expired-quest-award",
+                0,
+                42,
+                "synthetic-gem",
+                1,
+            )
+
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM quest_inventory_awards"
+            ).fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM inventory_items"
+            ).fetchone()[0],
+            0,
+        )
+        self.assertFalse(self.db.in_transaction)
+
+
 if __name__ == "__main__":
     unittest.main()
