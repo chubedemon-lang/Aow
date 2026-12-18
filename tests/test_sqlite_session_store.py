@@ -1510,10 +1510,12 @@ class SqliteSessionStoreTests(unittest.TestCase):
     def test_rotate_preserves_caller_savepoint_with_same_name(self):
         original = self.store.issue(914)
         self.db.execute("BEGIN IMMEDIATE")
-        self.db.execute("SAVEPOINT durable_session_rotation")
+        # Keep the table definition outside the caller savepoint so the
+        # rollback tests row isolation rather than rolling back the schema.
         self.db.execute(
             "CREATE TABLE caller_session_work (value INTEGER NOT NULL)"
         )
+        self.db.execute("SAVEPOINT durable_session_rotation")
         self.db.execute("INSERT INTO caller_session_work VALUES (23)")
 
         replacement = self.store.rotate_in_transaction(original)
