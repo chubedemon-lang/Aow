@@ -1507,5 +1507,40 @@ class SqliteSessionStoreTests(unittest.TestCase):
 
 
 
+    def test_rotate_preserves_caller_savepoint_with_same_name(self):
+        original = self.store.issue(914)
+        self.db.execute("BEGIN IMMEDIATE")
+        # Keep the table definition outside the caller savepoint so the
+        # rollback tests row isolation rather than rolling back the schema.
+        self.db.execute(
+            "CREATE TABLE caller_session_work (value INTEGER NOT NULL)"
+        )
+        self.db.execute("SAVEPOINT durable_session_rotation")
+        self.db.execute("INSERT INTO caller_session_work VALUES (23)")
+
+        replacement = self.store.rotate_in_transaction(original)
+
+        self.assertEqual(self.store.resolve_in_transaction(replacement), 914)
+        with self.assertRaisesRegex(SessionError, "invalid session"):
+            self.store.resolve_in_transaction(original)
+
+        # The inner rotation savepoint must be released without releasing
+        # the caller's same-named savepoint. Rolling back the caller boundary
+        # restores the original token and removes the uncommitted replacement.
+        self.db.execute("ROLLBACK TO SAVEPOINT durable_session_rotation")
+        self.db.execute("RELEASE SAVEPOINT durable_session_rotation")
+        self.assertEqual(
+            self.db.execute("SELECT value FROM caller_session_work").fetchall(),
+            [],
+        )
+        self.assertEqual(self.store.resolve_in_transaction(original), 914)
+        with self.assertRaisesRegex(SessionError, "invalid session"):
+            self.store.resolve_in_transaction(replacement)
+        self.assertTrue(self.db.in_transaction)
+        self.db.rollback()
+        self.assertFalse(self.db.in_transaction)
+        self.assertEqual(self.store.resolve(original), 914)
+
+
 if __name__ == "__main__":
     unittest.main()
