@@ -1227,5 +1227,40 @@ class AuthorizedSyntheticVerticalSliceTests(unittest.TestCase):
         self.assertFalse(second_db.in_transaction)
 
 
+    def test_expired_session_cannot_mutate_inventory_after_character_bootstrap(self):
+        bootstrap = self.characters.create_with_initial_state(
+            self.alice.token, "Alice"
+        )
+        character_id = bootstrap.character.character_id
+        self.inventory.create(
+            self.alice.token, character_id, capacity=4, max_stack=10
+        )
+
+        # Expiry is evaluated by the same durable session authority used by
+        # each service; advance beyond the synthetic 300-second TTL.
+        self.now[0] += 301
+
+        with self.assertRaises(SessionError):
+            self.inventory.apply(
+                self.alice.token, character_id, "expired-seed",
+                0, [("potion", 1)],
+            )
+        with self.assertRaises(SessionError):
+            self.maps.get_position(self.alice.token, character_id)
+
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM inventory_mutations"
+            ).fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM inventory_items"
+            ).fetchone()[0],
+            0,
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
