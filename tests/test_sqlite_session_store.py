@@ -1542,5 +1542,46 @@ class SqliteSessionStoreTests(unittest.TestCase):
         self.assertEqual(self.store.resolve(original), 914)
 
 
+    def test_rotate_failure_preserves_caller_savepoint_with_same_name(self):
+        expired = self.store.issue(915, ttl_seconds=1)
+        self.now += 1
+
+        self.db.execute("BEGIN IMMEDIATE")
+        self.db.execute(
+            "CREATE TABLE caller_session_work (value INTEGER NOT NULL)"
+        )
+        self.db.execute("SAVEPOINT durable_session_rotation")
+        self.db.execute("INSERT INTO caller_session_work VALUES (31)")
+
+        with self.assertRaisesRegex(SessionError, "expired session"):
+            self.store.rotate_in_transaction(expired)
+
+        # The failed inner rotation must roll back only its own savepoint.
+        self.assertTrue(self.db.in_transaction)
+        self.assertEqual(
+            self.db.execute("SELECT value FROM caller_session_work").fetchall(),
+            [(31,)],
+        )
+        self.assertEqual(
+            self.db.execute("SELECT count(*) FROM durable_sessions").fetchone()[0],
+            1,
+        )
+
+        # The caller's same-named savepoint must still be usable.
+        self.db.execute("ROLLBACK TO SAVEPOINT durable_session_rotation")
+        self.db.execute("RELEASE SAVEPOINT durable_session_rotation")
+        self.assertEqual(
+            self.db.execute("SELECT value FROM caller_session_work").fetchall(),
+            [],
+        )
+        self.assertEqual(
+            self.db.execute("SELECT count(*) FROM durable_sessions").fetchone()[0],
+            1,
+        )
+        self.assertTrue(self.db.in_transaction)
+        self.db.rollback()
+        self.assertFalse(self.db.in_transaction)
+
+
 if __name__ == "__main__":
     unittest.main()
