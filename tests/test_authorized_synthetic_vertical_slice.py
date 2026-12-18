@@ -366,8 +366,8 @@ class AuthorizedSyntheticVerticalSliceTests(unittest.TestCase):
         )
         self.assertEqual(
             self.db.execute(
-                "SELECT balance FROM wallets WHERE character_id=?",
-                (character_id,),
+                "SELECT currency FROM player_state_snapshots WHERE character_id=?",
+                (str(character_id),),
             ).fetchone(),
             (20,),
         )
