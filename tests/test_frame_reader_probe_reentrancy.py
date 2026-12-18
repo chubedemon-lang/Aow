@@ -72,5 +72,44 @@ class FrameReaderProbeReentrancyTests(unittest.TestCase):
         self.assertEqual(reader.available, 0)
 
 
+    def test_probe_cannot_recursively_read_and_reader_recovers(self):
+        calls = []
+
+        def probe(_prefix):
+            calls.append(None)
+            if len(calls) == 1:
+                reader.read_frame()
+            return 1
+
+        reader = CallbackFrameReader(
+            probe, max_frame_bytes=8, max_buffer_bytes=16, max_probe_bytes=4
+        )
+        reader.feed(b"D")
+
+        with self.assertRaises(FrameReaderReentrancyError):
+            reader.read_frame()
+
+        self.assertEqual(reader.available, 1)
+        self.assertEqual(reader.read_frame(), b"D")
+        self.assertEqual(reader.available, 0)
+
+    def test_probe_receives_immutable_bounded_prefix(self):
+        observed = []
+
+        def probe(prefix):
+            observed.append(prefix)
+            self.assertIs(type(prefix), bytes)
+            self.assertLessEqual(len(prefix), 3)
+            return 4
+
+        reader = CallbackFrameReader(
+            probe, max_frame_bytes=8, max_buffer_bytes=16, max_probe_bytes=3
+        )
+        reader.feed(b"EFGH")
+
+        self.assertEqual(reader.read_frame(), b"EFGH")
+        self.assertEqual(observed, [b"EFG"])
+
+
 if __name__ == "__main__":
     unittest.main()
