@@ -317,5 +317,34 @@ class SyntheticTcpServerTests(unittest.TestCase):
             server.close(timeout_seconds=2.0)
 
 
+    def test_oversized_handler_response_closes_only_that_connection(self):
+        server = self.make_server(
+            lambda frame: frame.upper(),
+            max_clients=2,
+            max_write_bytes=2,
+        )
+        oversized = healthy = None
+        try:
+            address = server.start()
+            oversized = socket.create_connection(address, timeout=2.0)
+            oversized.settimeout(2.0)
+            oversized.sendall(b"\\x03abc")
+            self.assertEqual(oversized.recv(1), b"")
+            self.assertTrue(wait_until(lambda: server.active_connections == 0))
+
+            healthy = socket.create_connection(address, timeout=2.0)
+            healthy.settimeout(2.0)
+            healthy.sendall(b"\\x01a")
+            self.assertEqual(recv_exact(healthy, 2), b"\\x01A")
+            self.assertEqual(server.active_connections, 1)
+        finally:
+            if healthy is not None:
+                healthy.close()
+            if oversized is not None:
+                oversized.close()
+            self.assertTrue(server.close())
+
+
+
 if __name__ == "__main__":
     unittest.main()
