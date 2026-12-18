@@ -301,6 +301,84 @@ class AuthorizedSyntheticVerticalSliceTests(unittest.TestCase):
         )
 
 
+    def test_expired_session_cannot_purchase_or_mutate_combat(self):
+        bootstrap = self.characters.create_with_initial_state(
+            self.alice.token, "Alice", level=2, experience=17
+        )
+        character_id = bootstrap.character.character_id
+        self.inventory.create(
+            self.alice.token, character_id, capacity=4, max_stack=10
+        )
+
+        players = SqliteAuthorizedPlayerStateService(
+            self.db, ttl_seconds=300, clock=lambda: self.now[0]
+        )
+        funded = players.apply(
+            self.alice.token, character_id, "fund-expiry-check", 0,
+            currency_delta=20,
+        )
+        self.assertEqual(funded.snapshot.currency, 20)
+
+        shop = SqliteAuthorizedShopService(
+            self.db,
+            {"potion-offer": ShopOffer("potion-offer", "potion", 3)},
+            ttl_seconds=300,
+            clock=lambda: self.now[0],
+        )
+        combat = SqliteAuthorizedCombatService(
+            self.db, ttl_seconds=300, clock=lambda: self.now[0]
+        )
+        battle = Battle(
+            Fighter(character_id, 20, 7, 2),
+            Fighter(9001, 10, 3, 4),
+            character_id,
+        )
+        combat.create(
+            self.alice.token, character_id, "expiry-battle", battle
+        )
+
+        # Authentication issued a 300-second session at the original clock.
+        self.now[0] += 301
+
+        with self.assertRaises(SessionError):
+            shop.purchase(
+                self.alice.token, character_id, "expired-purchase", 0, 0,
+                "potion-offer", quantity=1,
+            )
+        with self.assertRaises(SessionError):
+            combat.attack(
+                self.alice.token, character_id, "expiry-battle",
+                "expired-turn", 0, character_id,
+            )
+
+        # Expired credentials must not leave purchase or combat mutation rows.
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM shop_purchase_receipts"
+            ).fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM combat_mutations"
+            ).fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            self.db.execute(
+                "SELECT balance FROM wallets WHERE character_id=?",
+                (character_id,),
+            ).fetchone(),
+            (20,),
+        )
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM inventory_items"
+            ).fetchone()[0],
+            0,
+        )
+
+
     def test_map_inventory_and_quest_state_survive_database_reopen(self):
         bootstrap = self.characters.create_with_initial_state(
             self.alice.token, "Alice", level=2, experience=17
