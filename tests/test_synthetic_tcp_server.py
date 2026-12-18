@@ -335,7 +335,7 @@ class SyntheticTcpServerTests(unittest.TestCase):
             healthy = socket.create_connection(address, timeout=2.0)
             healthy.settimeout(2.0)
             healthy.sendall(b"\x01a")
-            self.assertEqual(recv_exact(healthy, 2), b"\\x01A")
+            self.assertEqual(recv_exact(healthy, 2), b"\x01A")
             self.assertEqual(server.active_connections, 1)
         finally:
             if healthy is not None:
