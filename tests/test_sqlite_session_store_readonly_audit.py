@@ -49,6 +49,42 @@ class SqliteSessionStoreReadOnlyAuditTests(unittest.TestCase):
             finally:
                 readonly.close()
 
+    def test_read_only_database_with_missing_index_is_rejected_without_write(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "incomplete.sqlite3")
+            writable = sqlite3.connect(path, isolation_level=None)
+            writable.execute(
+                """CREATE TABLE durable_sessions (
+                    token_hash BLOB PRIMARY KEY
+                        CHECK(typeof(token_hash) = 'blob' AND length(token_hash) = 32),
+                    account_id INTEGER NOT NULL CHECK(account_id > 0),
+                    created_at REAL NOT NULL,
+                    expires_at REAL NOT NULL CHECK(expires_at > created_at)
+                )"""
+            )
+            writable.close()
+
+            readonly = sqlite3.connect(
+                "file:{}?mode=ro".format(path),
+                uri=True,
+                isolation_level=None,
+            )
+            try:
+                with self.assertRaisesRegex(
+                    ValueError, "read-only connection cannot initialize"
+                ):
+                    SqliteSessionStore(readonly, clock=lambda: 1_000.0)
+                self.assertFalse(readonly.in_transaction)
+                self.assertEqual(
+                    readonly.execute(
+                        "SELECT name FROM sqlite_master "
+                        "WHERE type='index' AND name='durable_sessions_expiry'"
+                    ).fetchone(),
+                    None,
+                )
+            finally:
+                readonly.close()
+
 
 if __name__ == "__main__":
     unittest.main()
