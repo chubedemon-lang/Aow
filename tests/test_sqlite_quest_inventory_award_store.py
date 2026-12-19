@@ -441,5 +441,21 @@ class SqliteQuestInventoryAwardStoreTests(unittest.TestCase):
 
 
 
+    def test_integrity_rejects_award_quantity_drift_from_inventory_receipt(self):
+        self.grant()
+        self.db.execute(
+            "UPDATE quest_inventory_awards SET quantity=?, payload_json=? "
+            "WHERE request_id=?",
+            (3, '["hero",42,"potion",3,0]', "quest-once"),
+        )
+        with self.assertRaisesRegex(
+            QuestInventoryAwardError,
+            "does not match its inventory mutation",
+        ):
+            self.awards.verify_integrity()
+        self.assertFalse(self.db.in_transaction)
+
+
+
 if __name__ == "__main__":
     unittest.main()
