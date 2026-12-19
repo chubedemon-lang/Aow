@@ -456,6 +456,29 @@ class SqliteQuestInventoryAwardStoreTests(unittest.TestCase):
         self.assertFalse(self.db.in_transaction)
 
 
+    def test_integrity_rejects_busy_connection_without_rolling_back_caller_work(self):
+        self.db.execute("CREATE TABLE caller_work (value TEXT NOT NULL)")
+        self.db.execute("BEGIN IMMEDIATE")
+        self.db.execute(
+            "INSERT INTO caller_work(value) VALUES ('preserve-me')"
+        )
+
+        with self.assertRaisesRegex(ValueError, "connection must not"):
+            self.awards.verify_integrity()
+
+        self.assertTrue(self.db.in_transaction)
+        self.assertEqual(
+            self.db.execute("SELECT value FROM caller_work").fetchall(),
+            [("preserve-me",)],
+        )
+        self.db.rollback()
+        self.assertFalse(self.db.in_transaction)
+        self.assertEqual(
+            self.db.execute("SELECT count(*) FROM caller_work").fetchone()[0],
+            0,
+        )
+
+
 
 if __name__ == "__main__":
     unittest.main()
