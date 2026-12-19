@@ -1108,5 +1108,46 @@ class SqliteInventoryStoreTests(unittest.TestCase):
         self.assertFalse(reopened.in_transaction)
 
 
+    def test_successful_mutation_inside_caller_transaction_is_rolled_back_with_caller(self):
+        self.store.create("hero", capacity=3, max_stack=10)
+        self.db.execute("CREATE TABLE caller_work (value TEXT NOT NULL)")
+        self.db.execute("BEGIN IMMEDIATE")
+        self.db.execute("INSERT INTO caller_work(value) VALUES ('before')")
+
+        result = self.store.apply(
+            "hero", "caller-rollback", 0, [("potion", 3)]
+        )
+
+        self.assertFalse(result.replayed)
+        self.assertEqual(result.snapshot.revision, 1)
+        self.assertEqual(result.snapshot.count("potion"), 3)
+        self.assertTrue(self.db.in_transaction)
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM inventory_mutations "
+                "WHERE request_id='caller-rollback'"
+            ).fetchone()[0],
+            1,
+        )
+
+        self.db.rollback()
+
+        self.assertFalse(self.db.in_transaction)
+        self.assertEqual(self.store.get("hero").revision, 0)
+        self.assertEqual(self.store.get("hero").items, ())
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM inventory_mutations "
+                "WHERE request_id='caller-rollback'"
+            ).fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            self.db.execute("SELECT count(*) FROM caller_work").fetchone()[0],
+            0,
+        )
+        self.assertEqual(self.store.verify_integrity()["mutations"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()
