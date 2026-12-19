@@ -76,6 +76,13 @@ class SqliteSessionStore:
             )
             self._validate_schema()
             self.db.commit()
+        except sqlite3.OperationalError as exc:
+            self.db.rollback()
+            if "readonly" in str(exc).lower() or "read-only" in str(exc).lower():
+                raise ValueError(
+                    "read-only connection cannot initialize incomplete session store"
+                ) from None
+            raise
         except BaseException:
             self.db.rollback()
             raise
