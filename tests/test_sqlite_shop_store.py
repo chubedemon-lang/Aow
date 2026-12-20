@@ -796,5 +796,51 @@ class SqliteShopStoreTests(unittest.TestCase):
         self.assertFalse(self.db.in_transaction)
 
 
+    def test_successful_purchase_is_rolled_back_with_caller_transaction(self):
+        self.db.execute("CREATE TABLE caller_work (value TEXT NOT NULL)")
+        self.db.execute("BEGIN IMMEDIATE")
+        self.db.execute("INSERT INTO caller_work(value) VALUES ('discard')")
+
+        purchase = self.shop.purchase(
+            "hero", "caller-rollback", 0, 0, "potion-pack", 2
+        )
+
+        self.assertFalse(purchase.replayed)
+        self.assertTrue(self.db.in_transaction)
+        self.assertEqual(purchase.player.currency, 76)
+        self.assertEqual(purchase.inventory.count("potion"), 2)
+
+        # The shop joins the caller transaction: its debit, grant, mutation
+        # ledgers and receipt must all follow the caller's final rollback.
+        self.db.rollback()
+
+        self.assertFalse(self.db.in_transaction)
+        self.assertEqual(self.players.get("hero").currency, 100)
+        self.assertEqual(self.players.get("hero").revision, 0)
+        self.assertEqual(self.inventory.get("hero").items, ())
+        self.assertEqual(self.inventory.get("hero").revision, 0)
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM shop_purchase_receipts "
+                "WHERE request_id = ?",
+                ("caller-rollback",),
+            ).fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            self.db.execute("SELECT count(*) FROM player_state_mutations").fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            self.db.execute("SELECT count(*) FROM inventory_mutations").fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            self.db.execute("SELECT count(*) FROM caller_work").fetchone()[0],
+            0,
+        )
+        self.assertEqual(self.shop.verify_integrity()["purchases"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()
