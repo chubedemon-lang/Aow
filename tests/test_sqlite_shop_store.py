@@ -796,10 +796,6 @@ class SqliteShopStoreTests(unittest.TestCase):
         self.assertFalse(self.db.in_transaction)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
     def test_successful_purchase_is_rolled_back_with_caller_transaction(self):
         self.db.execute("CREATE TABLE caller_work (value TEXT NOT NULL)")
         self.db.execute("BEGIN IMMEDIATE")
@@ -844,3 +840,7 @@ if __name__ == "__main__":
             0,
         )
         self.assertEqual(self.shop.verify_integrity()["purchases"], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
