@@ -31,10 +31,9 @@ class SocketChannelIdleTimeoutTests(unittest.TestCase):
             with self.assertRaises(socket.timeout):
                 channel.receive_frame()
 
-            # No bytes were received before the first deadline. A later frame
-            # must get a fresh deadline instead of inheriting the expired one.
-            peer_socket.sendall(b"\\x01x")
-            self.assertEqual(channel.receive_frame(), b"\\x01x")
+            # An idle timeout must not pin the channel to an expired deadline.
+            peer_socket.sendall(bytes((1,)) + b"x")
+            self.assertEqual(channel.receive_frame(), bytes((1,)) + b"x")
         finally:
             channel.close()
             peer_socket.close()
