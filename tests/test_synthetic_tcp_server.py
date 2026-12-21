@@ -244,7 +244,7 @@ class SyntheticTcpServerTests(unittest.TestCase):
         try:
             client = socket.create_connection(server.start(), timeout=2.0)
             client.settimeout(2.0)
-            client.sendall(b"\\x01a")
+            client.sendall(b"\x01a")
             self.assertEqual(client.recv(1), b"")
             self.assertTrue(wait_until(lambda: server.active_connections == 0))
             self.assertEqual(hook_calls, [])
