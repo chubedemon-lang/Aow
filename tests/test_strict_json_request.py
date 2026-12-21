@@ -138,6 +138,13 @@ class StrictJsonRequestTests(unittest.TestCase):
             with self.subTest(length=length), self.assertRaises(JsonRequestError):
                 read_json_object(headers, io.BytesIO(b'{"x":1}'), max_bytes=64)
 
+    def test_rejects_bytes_subclass_body_without_running_custom_len(self):
+        body = b'{"x":1}'
+        headers = self.headers(body)
+        stream = HostileBodyStream(HostileBytes(body))
+        with self.assertRaises(JsonRequestError):
+            read_json_object(headers, stream, max_bytes=64)
+
     def test_rejects_truncated_body(self):
         headers = self.headers(b'{"x":1}')
         with self.assertRaises(JsonRequestError):
