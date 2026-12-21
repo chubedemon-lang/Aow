@@ -121,7 +121,7 @@ def read_json_object(headers, stream, *, max_bytes=4096):
         raise JsonRequestError("request body size is outside the allowed range")
 
     body = stream.read(length)
-    if not isinstance(body, bytes) or len(body) != length:
+    if type(body) is not bytes or len(body) != length:
         raise JsonRequestError("truncated request body")
     try:
         text = body.decode("utf-8", errors="strict")
