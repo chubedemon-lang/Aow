@@ -231,6 +231,28 @@ class SyntheticTcpServerTests(unittest.TestCase):
                 client.close()
             self.assertTrue(server.close())
 
+    def test_handler_bytes_subclass_is_rejected_before_custom_hooks(self):
+        hook_calls = []
+
+        class HostileBytes(bytes):
+            def __len__(self):
+                hook_calls.append("len")
+                raise AssertionError("custom length hook must not run")
+
+        server = self.make_server(lambda frame: HostileBytes(frame))
+        client = None
+        try:
+            client = socket.create_connection(server.start(), timeout=2.0)
+            client.settimeout(2.0)
+            client.sendall(b"\x01a")
+            self.assertEqual(client.recv(1), b"")
+            self.assertTrue(wait_until(lambda: server.active_connections == 0))
+            self.assertEqual(hook_calls, [])
+        finally:
+            if client is not None:
+                client.close()
+            self.assertTrue(server.close())
+
     def test_handler_failure_isolated_from_later_connections(self):
         calls = []
 
