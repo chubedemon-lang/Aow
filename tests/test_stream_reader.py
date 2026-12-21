@@ -164,6 +164,24 @@ class StreamReaderTests(unittest.TestCase):
                 self.assertEqual(fresh.available, 0)
                 self.assertFalse(fresh.closed)
 
+    def test_rejects_bytes_subclass_before_running_custom_hooks(self):
+        class HostileBytes(bytes):
+            def __len__(self):
+                raise AssertionError("custom length hook must not run")
+
+        reader = make_reader()
+        payload = HostileBytes(b"x")
+        called = []
+
+        with self.assertRaises(InvalidReadChunk) as caught:
+            read_next_frame(reader, lambda _size: called.append(True) or payload)
+
+        self.assertIsNone(caught.exception.received)
+        self.assertEqual(caught.exception.requested, 64)
+        self.assertEqual(called, [True])
+        self.assertEqual(reader.available, 0)
+        self.assertFalse(reader.closed)
+
     def test_overreported_receive_chunk_is_rejected(self):
         reader = make_reader(max_buffer_bytes=4)
         with self.assertRaises(InvalidReadChunk) as caught:
