@@ -27,7 +27,7 @@ def make_reader(*, max_buffer_bytes=64):
 
 class StreamReaderTests(unittest.TestCase):
     def test_reads_fragmented_frame_until_complete(self):
-        chunks = iter((b"\\x03a", b"b", b"c"))
+        chunks = iter((b"\x03a", b"b", b"c"))
         requests = []
 
         def recv(size):
@@ -35,14 +35,17 @@ class StreamReaderTests(unittest.TestCase):
             return next(chunks)
 
         reader = make_reader()
-        self.assertEqual(read_next_frame(reader, recv, max_chunk_bytes=8), b"\\x03abc")
+        self.assertEqual(
+            read_next_frame(reader, recv, max_chunk_bytes=8),
+            b"\x03abc",
+        )
         self.assertEqual(len(requests), 3)
         self.assertTrue(all(1 <= size <= 8 for size in requests))
         self.assertEqual(reader.available, 0)
 
     def test_coalesced_frames_are_drained_without_an_extra_receive(self):
-        first = b"\\x01A"
-        second = b"\\x02BC"
+        first = b"\x01A"
+        second = b"\x02BC"
         calls = []
 
         def recv(size):
@@ -51,13 +54,16 @@ class StreamReaderTests(unittest.TestCase):
 
         reader = make_reader()
         self.assertEqual(read_next_frame(reader, recv), first)
-        self.assertEqual(read_next_frame(reader, lambda _size: self.fail("unexpected recv")), second)
+        self.assertEqual(
+            read_next_frame(reader, lambda _size: self.fail("unexpected recv")),
+            second,
+        )
         self.assertEqual(calls, [64])
         self.assertEqual(reader.available, 0)
 
     def test_retries_interrupted_receive_without_losing_buffered_prefix(self):
         reader = make_reader()
-        reader.feed(b"\\x02")
+        reader.feed(b"\x02")
         calls = []
 
         def recv(size):
@@ -66,31 +72,36 @@ class StreamReaderTests(unittest.TestCase):
                 raise InterruptedError()
             return b"xy"
 
-        self.assertEqual(read_next_frame(reader, recv), b"\\x02xy")
+        self.assertEqual(read_next_frame(reader, recv), b"\x02xy")
         self.assertEqual(calls, [63, 63])
         self.assertEqual(reader.available, 0)
 
     def test_receive_request_is_capped_by_remaining_buffer_capacity(self):
         reader = make_reader(max_buffer_bytes=4)
-        reader.feed(b"\\x02")
+        reader.feed(b"\x02")
         requests = []
 
         def recv(size):
             requests.append(size)
             return b"ab"
 
-        self.assertEqual(read_next_frame(reader, recv, max_chunk_bytes=10), b"\\x02ab")
+        self.assertEqual(
+            read_next_frame(reader, recv, max_chunk_bytes=10),
+            b"\x02ab",
+        )
         self.assertEqual(requests, [3])
 
     def test_clean_eof_returns_none_and_closes_reader(self):
         reader = make_reader()
         self.assertIsNone(read_next_frame(reader, lambda _size: b""))
         self.assertTrue(reader.closed)
-        self.assertIsNone(read_next_frame(reader, lambda _size: self.fail("closed reader received")))
+        self.assertIsNone(
+            read_next_frame(reader, lambda _size: self.fail("closed reader received"))
+        )
 
     def test_eof_with_partial_body_raises_and_preserves_buffer(self):
         reader = make_reader()
-        reader.feed(b"\\x03a")
+        reader.feed(b"\x03a")
         with self.assertRaises(TruncatedFrame) as caught:
             read_next_frame(reader, lambda _size: b"")
         self.assertEqual((caught.exception.expected, caught.exception.available), (4, 2))
@@ -103,8 +114,13 @@ class StreamReaderTests(unittest.TestCase):
                 return None
             return int.from_bytes(prefix[:2], "big") + 2
 
-        reader = CallbackFrameReader(two_byte_probe, max_frame_bytes=8, max_buffer_bytes=8, max_probe_bytes=2)
-        reader.feed(b"\\x00")
+        reader = CallbackFrameReader(
+            two_byte_probe,
+            max_frame_bytes=8,
+            max_buffer_bytes=8,
+            max_probe_bytes=2,
+        )
+        reader.feed(b"\x00")
         with self.assertRaises(TruncatedFrame) as caught:
             read_next_frame(reader, lambda _size: b"")
         self.assertIsNone(caught.exception.expected)
@@ -113,20 +129,31 @@ class StreamReaderTests(unittest.TestCase):
 
     def test_drains_complete_frame_before_reporting_truncated_coalesced_tail(self):
         reader = make_reader()
-        reader.feed(b"\\x01A\\x03bc")
-        self.assertEqual(read_next_frame(reader, lambda _size: self.fail("unexpected recv")), b"\\x01A")
+        reader.feed(b"\x01A\x03bc")
+
+        self.assertEqual(
+            read_next_frame(reader, lambda _size: self.fail("unexpected recv")),
+            b"\x01A",
+        )
         with self.assertRaises(TruncatedFrame) as caught:
             read_next_frame(reader, lambda _size: b"")
+
         self.assertEqual((caught.exception.expected, caught.exception.available), (4, 3))
         self.assertEqual(reader.available, 3)
         self.assertTrue(reader.closed)
 
     def test_closed_reader_drains_complete_frame_before_clean_eof(self):
         reader = make_reader()
-        reader.feed(b"\\x01A")
+        reader.feed(b"\x01A")
         reader.close()
-        self.assertEqual(read_next_frame(reader, lambda _size: self.fail("unexpected recv")), b"\\x01A")
-        self.assertIsNone(read_next_frame(reader, lambda _size: self.fail("closed reader received")))
+
+        self.assertEqual(
+            read_next_frame(reader, lambda _size: self.fail("closed reader received")),
+            b"\x01A",
+        )
+        self.assertIsNone(
+            read_next_frame(reader, lambda _size: self.fail("closed reader received"))
+        )
 
     def test_invalid_receive_types_are_rejected_without_feeding(self):
         for value in (None, bytearray(b"x"), memoryview(b"x"), "x", 1):
@@ -164,8 +191,10 @@ class StreamReaderTests(unittest.TestCase):
 
     def test_callback_exception_propagates_without_closing_reader(self):
         reader = make_reader()
+
         def recv(_size):
             raise TimeoutError("synthetic timeout")
+
         with self.assertRaisesRegex(TimeoutError, "synthetic timeout"):
             read_next_frame(reader, recv)
         self.assertFalse(reader.closed)
@@ -173,14 +202,21 @@ class StreamReaderTests(unittest.TestCase):
 
     def test_prebuffered_complete_frame_does_not_call_receive(self):
         reader = make_reader()
-        reader.feed(b"\\x01A")
-        self.assertEqual(read_next_frame(reader, lambda _size: self.fail("unexpected recv")), b"\\x01A")
+        reader.feed(b"\x01A")
+        self.assertEqual(
+            read_next_frame(reader, lambda _size: self.fail("unexpected recv")),
+            b"\x01A",
+        )
 
     def test_invalid_arguments_fail_before_receive(self):
         reader = make_reader()
         for value in (True, 0, -1, 1.5, "4"):
             with self.subTest(value=value), self.assertRaises(ValueError):
-                read_next_frame(reader, lambda _size: self.fail("unexpected recv"), max_chunk_bytes=value)
+                read_next_frame(
+                    reader,
+                    lambda _size: self.fail("unexpected recv"),
+                    max_chunk_bytes=value,
+                )
         with self.assertRaises(TypeError):
             read_next_frame(object(), lambda _size: b"")
         with self.assertRaises(TypeError):
@@ -190,7 +226,15 @@ class StreamReaderTests(unittest.TestCase):
         class StalledReader(CallbackFrameReader):
             def read_frame(self):
                 return None
-        reader = StalledReader(one_byte_synthetic_probe, max_frame_bytes=4, max_buffer_bytes=4, max_probe_bytes=1)
+
+        # This deliberately violates the base reader's progress contract to
+        # exercise the adapter's defensive capacity guard.
+        reader = StalledReader(
+            one_byte_synthetic_probe,
+            max_frame_bytes=4,
+            max_buffer_bytes=4,
+            max_probe_bytes=1,
+        )
         reader.feed(b"abcd")
         with self.assertRaises(ReadBufferFull):
             read_next_frame(reader, lambda _size: self.fail("unexpected recv"))
