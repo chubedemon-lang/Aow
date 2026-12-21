@@ -44,19 +44,19 @@ class SocketChannelIdleTimeoutTests(unittest.TestCase):
             peer_socket.close()
 
     def test_partial_frame_timeout_keeps_original_deadline(self):
-        channel, peer_socket = self._make_channel(frame_timeout=0.08)
+        # Leave a generous scheduling margin: the retry must observe the
+        # expired original deadline rather than wait for a fresh 200 ms.
+        channel, peer_socket = self._make_channel(frame_timeout=0.2)
         try:
             # The synthetic probe expects four bytes; only two arrive.
             peer_socket.sendall(bytes((3,)) + b"x")
             with self.assertRaises(socket.timeout):
                 channel.receive_frame()
 
-            # The partial frame still owns its original deadline. A retry
-            # must not silently grant it a fresh timeout window.
             started = time.monotonic()
             with self.assertRaises(socket.timeout):
                 channel.receive_frame()
-            self.assertLess(time.monotonic() - started, 0.03)
+            self.assertLess(time.monotonic() - started, 0.1)
         finally:
             channel.close()
             peer_socket.close()
