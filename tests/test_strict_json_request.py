@@ -48,6 +48,19 @@ class StrictJsonRequestTests(unittest.TestCase):
         with self.assertRaises(JsonRequestError):
             self.parse(body, max_bytes=len(body))
 
+    def test_accepts_extremely_zero_padded_content_length_with_small_value(self):
+        body = b'{"x":1}'
+        headers = Message()
+        headers["Content-Type"] = "application/json"
+        headers["Content-Length"] = ("0" * 5000) + str(len(body))
+        stream = io.BytesIO(body)
+
+        self.assertEqual(
+            read_json_object(headers, stream, max_bytes=64),
+            {"x": 1},
+        )
+        self.assertEqual(stream.tell(), len(body))
+
     def test_rejects_extremely_long_content_length_before_reading_body(self):
         body = b'{"x":1}'
         headers = Message()
