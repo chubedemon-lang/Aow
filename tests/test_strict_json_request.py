@@ -5,6 +5,19 @@ from email.message import Message
 from server.strict_json_request import JsonRequestError, read_json_object
 
 
+class HostileBytes(bytes):
+    def __len__(self):
+        raise AssertionError("bytes subclass length hook must not run")
+
+
+class HostileBodyStream:
+    def __init__(self, body):
+        self.body = body
+
+    def read(self, length):
+        return self.body
+
+
 class StrictJsonRequestTests(unittest.TestCase):
     def headers(self, body, *, content_type="application/json", extras=()):
         headers = Message()
