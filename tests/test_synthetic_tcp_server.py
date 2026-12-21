@@ -191,6 +191,42 @@ class SyntheticTcpServerTests(unittest.TestCase):
                 first.close()
             self.assertTrue(server.close())
 
+    def test_reader_factory_failure_does_not_stop_accept_loop(self):
+        factory_calls = []
+
+        def flaky_factory():
+            factory_calls.append(True)
+            if len(factory_calls) == 1:
+                raise RuntimeError("synthetic reader factory failure")
+            return make_reader()
+
+        server = self.make_server(
+            lambda frame: frame.upper(),
+            reader_factory=flaky_factory,
+            max_clients=2,
+        )
+        first = second = None
+        try:
+            address = server.start()
+            first = socket.create_connection(address, timeout=2.0)
+            first.settimeout(2.0)
+            self.assertEqual(first.recv(1), b"")
+            self.assertTrue(wait_until(lambda: server.active_connections == 0))
+            self.assertEqual(len(factory_calls), 1)
+
+            second = socket.create_connection(address, timeout=2.0)
+            second.settimeout(2.0)
+            second.sendall(b"\x01a")
+            self.assertEqual(recv_exact(second, 2), b"\x01A")
+            self.assertEqual(len(factory_calls), 2)
+            self.assertEqual(server.active_connections, 1)
+        finally:
+            if second is not None:
+                second.close()
+            if first is not None:
+                first.close()
+            self.assertTrue(server.close())
+
     def test_reader_factory_cannot_share_one_reader_between_clients(self):
         shared_reader = make_reader()
         server = self.make_server(
