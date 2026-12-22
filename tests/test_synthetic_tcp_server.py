@@ -345,7 +345,7 @@ class SyntheticTcpServerTests(unittest.TestCase):
             calls.append(frame)
             return frame.upper()
 
-        server = self.make_server(handler, max_clients=2)
+        server = self.make_server(handler, max_clients=1)
         first = second = None
         try:
             address = server.start()
