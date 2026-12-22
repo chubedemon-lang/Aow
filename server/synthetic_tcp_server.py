@@ -102,6 +102,8 @@ class SyntheticTcpServer:
         self._accept_thread = None
         self._channels = set()
         self._workers = set()
+        self._pending_clients = set()
+        self._setup_workers = set()
         self._used_readers = weakref.WeakSet()
         self._started = False
         self._stopping = False
@@ -170,48 +172,57 @@ class SyntheticTcpServer:
                     self._stop.set()
                 break
 
-            # Reject known-over-capacity clients before invoking caller code.
-            # The accept loop is the only path that adds channels, so this
-            # early check avoids needless reader construction for excess peers.
-            with self._lock:
-                reject_before_factory = (
-                    self._stopping or len(self._channels) >= self._max_clients
-                )
-            if reject_before_factory:
+            if not ipaddress.ip_address(peer[0]).is_loopback:
                 client.close()
                 continue
 
-            channel = None
-            try:
-                if not ipaddress.ip_address(peer[0]).is_loopback:
-                    client.close()
-                    continue
-                reader = self._reader_factory()
-                if type(reader) is not CallbackFrameReader:
-                    raise TypeError(
-                        "reader_factory must return an exact CallbackFrameReader"
-                    )
-                channel = SocketFrameChannel(
-                    client,
-                    reader,
-                    io_timeout_seconds=self._io_timeout_seconds,
-                    frame_timeout_seconds=self._frame_timeout_seconds,
-                    max_read_chunk_bytes=self._max_read_chunk_bytes,
-                    max_write_bytes=self._max_write_bytes,
+            # Reserve capacity before caller code; factories may block.
+            with self._lock:
+                reject = (
+                    self._stopping
+                    or len(self._channels) + len(self._pending_clients)
+                    >= self._max_clients
                 )
-            except Exception:
+                if not reject:
+                    self._pending_clients.add(client)
+                    setup_worker = threading.Thread(
+                        target=self._initialize_connection,
+                        args=(client,),
+                        name="aow-synthetic-tcp-setup",
+                        daemon=True,
+                    )
+                    self._setup_workers.add(setup_worker)
+                    try:
+                        setup_worker.start()
+                    except BaseException:
+                        self._setup_workers.discard(setup_worker)
+                        self._pending_clients.discard(client)
+                        reject = True
+            if reject:
                 try:
                     client.close()
                 except OSError:
                     pass
-                continue
 
+    def _initialize_connection(self, client):
+        channel = None
+        try:
+            reader = self._reader_factory()
+            if type(reader) is not CallbackFrameReader:
+                raise TypeError(
+                    "reader_factory must return an exact CallbackFrameReader"
+                )
+            channel = SocketFrameChannel(
+                client,
+                reader,
+                io_timeout_seconds=self._io_timeout_seconds,
+                frame_timeout_seconds=self._frame_timeout_seconds,
+                max_read_chunk_bytes=self._max_read_chunk_bytes,
+                max_write_bytes=self._max_write_bytes,
+            )
             with self._lock:
-                if (
-                    self._stopping
-                    or len(self._channels) >= self._max_clients
-                    or reader in self._used_readers
-                ):
+                self._pending_clients.discard(client)
+                if self._stopping or reader in self._used_readers:
                     reject = True
                 else:
                     reject = False
@@ -230,9 +241,20 @@ class SyntheticTcpServer:
                         self._channels.discard(channel)
                         self._workers.discard(worker)
                         reject = True
-
             if reject:
                 channel.close()
+                channel = None
+        except Exception:
+            pass
+        finally:
+            with self._lock:
+                self._pending_clients.discard(client)
+                self._setup_workers.discard(threading.current_thread())
+            if channel is None:
+                try:
+                    client.close()
+                except OSError:
+                    pass
 
     def _serve_connection(self, channel):
         try:
@@ -277,7 +299,9 @@ class SyntheticTcpServer:
             self._listener = None
             accept_thread = self._accept_thread
             channels = tuple(self._channels)
+            pending_clients = tuple(self._pending_clients)
             workers = tuple(self._workers)
+            setup_workers = tuple(self._setup_workers)
 
         if listener is not None:
             try:
@@ -286,16 +310,21 @@ class SyntheticTcpServer:
                 pass
         for channel in channels:
             channel.close()
+        for client in pending_clients:
+            try:
+                client.close()
+            except OSError:
+                pass
 
         current = threading.current_thread()
         deadline = time.monotonic() + timeout_seconds
         if accept_thread is not None and accept_thread is not current:
             accept_thread.join(max(0.0, deadline - time.monotonic()))
-        for worker in workers:
+        for worker in setup_workers + workers:
             if worker is not current:
                 worker.join(max(0.0, deadline - time.monotonic()))
 
-        threads = (() if accept_thread is None else (accept_thread,)) + workers
+        threads = (() if accept_thread is None else (accept_thread,)) + setup_workers + workers
         return current not in threads and all(not thread.is_alive() for thread in threads)
 
     def __enter__(self):

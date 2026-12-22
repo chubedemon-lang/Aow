@@ -191,6 +191,52 @@ class SyntheticTcpServerTests(unittest.TestCase):
                 first.close()
             self.assertTrue(server.close())
 
+    def test_blocked_reader_factory_does_not_block_accept_and_reserves_capacity(self):
+        entered = threading.Event()
+        release = threading.Event()
+        calls_lock = threading.Lock()
+        calls = []
+
+        def controlled_factory():
+            with calls_lock:
+                calls.append(True)
+                number = len(calls)
+            if number == 1:
+                entered.set()
+                release.wait()
+            return make_reader()
+
+        server = self.make_server(
+            lambda frame: frame.upper(),
+            reader_factory=controlled_factory,
+            max_clients=2,
+        )
+        first = second = third = None
+        try:
+            address = server.start()
+            first = socket.create_connection(address, timeout=2.0)
+            first.settimeout(2.0)
+            self.assertTrue(entered.wait(2.0))
+
+            second = socket.create_connection(address, timeout=2.0)
+            second.settimeout(2.0)
+            second.sendall(b"\x01b")
+            self.assertEqual(recv_exact(second, 2), b"\x01B")
+            self.assertTrue(wait_until(lambda: server.active_connections == 1))
+            self.assertEqual(len(calls), 2)
+
+            # The blocked first setup still consumes one capacity slot.
+            third = socket.create_connection(address, timeout=2.0)
+            third.settimeout(2.0)
+            self.assertEqual(third.recv(1), b"")
+            self.assertEqual(len(calls), 2)
+        finally:
+            release.set()
+            for client in (third, second, first):
+                if client is not None:
+                    client.close()
+            self.assertTrue(server.close(timeout_seconds=2.0))
+
     def test_reader_factory_failure_does_not_stop_accept_loop(self):
         factory_calls = []
 

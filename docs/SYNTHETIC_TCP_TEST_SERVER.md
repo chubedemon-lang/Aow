@@ -10,7 +10,8 @@ serialization, handshake, authentication, message IDs, or gameplay semantics.
 - The listener binds only to a literal IPv4 loopback address.
 - Port 0 asks the operating system for an ephemeral loopback port.
 - Non-loopback clients are rejected after accept as a second boundary check.
-- The active-client count is bounded.
+- Active and pending connection setup are both counted against the client limit.
+- Reader factories run on per-connection setup workers, never on the accept thread, so a blocked factory cannot stall later accepts.
 - Each connection receives a fresh caller-created CallbackFrameReader; reusing
   one reader across clients is rejected to prevent buffered-byte crossover.
 - The caller supplies the frame probe and handler; handler responses must be
@@ -55,10 +56,12 @@ reuse it as an AOW frame contract. The handler receives exactly the bytes
 returned by the supplied reader, including or excluding any header according
 to that reader's own probe.
 
-close() closes active channels and joins accept/worker threads for a bounded
-interval. It returns False if one remains alive after the timeout, including
-when a caller-provided reader factory or handler is blocked. Callbacks must be
-bounded for deterministic shutdown.
+close() closes active channels and pending sockets, then joins the accept,
+setup, and client workers for a bounded interval. It returns False if one
+remains alive after the timeout, including when a caller-provided reader
+factory or handler is blocked. A pending setup reserves one client slot before
+the factory is invoked, preventing slow factories from bypassing the capacity
+limit. Callbacks must be bounded for deterministic shutdown.
 
 ## Validation
 
