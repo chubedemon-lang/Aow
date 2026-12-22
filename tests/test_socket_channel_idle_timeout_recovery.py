@@ -78,5 +78,26 @@ class SocketChannelIdleTimeoutTests(unittest.TestCase):
             peer_socket.close()
 
 
+    def test_truncated_partial_frame_eof_clears_deadline_and_is_terminal(self):
+        from server.frame_reader import TruncatedFrame
+
+        channel, peer_socket, reader = self._make_channel(frame_timeout=0.2)
+        try:
+            # The synthetic frame needs four bytes; EOF arrives after two.
+            peer_socket.sendall(bytes((3,)) + b"x")
+            peer_socket.shutdown(socket.SHUT_WR)
+
+            with self.assertRaises(TruncatedFrame):
+                channel.receive_frame()
+
+            self.assertTrue(channel.read_eof)
+            self.assertIsNone(channel._pending_frame_deadline)
+            self.assertEqual(reader.available, 2)
+            self.assertIsNone(channel.receive_frame())
+        finally:
+            channel.close()
+            peer_socket.close()
+
+
 if __name__ == "__main__":
     unittest.main()
