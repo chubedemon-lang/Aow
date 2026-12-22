@@ -220,8 +220,8 @@ class SyntheticTcpServerTests(unittest.TestCase):
 
             second = socket.create_connection(address, timeout=2.0)
             second.settimeout(2.0)
-            second.sendall(b"\\x01b")
-            self.assertEqual(recv_exact(second, 2), b"\\x01B")
+            second.sendall(b"\x01b")
+            self.assertEqual(recv_exact(second, 2), b"\x01B")
             self.assertTrue(wait_until(lambda: server.active_connections == 1))
             self.assertEqual(len(calls), 2)
 
