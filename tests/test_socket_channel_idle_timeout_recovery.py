@@ -98,6 +98,27 @@ class SocketChannelIdleTimeoutTests(unittest.TestCase):
             channel.close()
             peer_socket.close()
 
+    def test_clean_eof_without_partial_frame_clears_deadline_and_is_terminal(self):
+        channel, peer_socket, reader = self._make_channel(frame_timeout=0.2)
+        try:
+            peer_socket.shutdown(socket.SHUT_WR)
+
+            self.assertIsNone(channel.receive_frame())
+            self.assertTrue(channel.read_eof)
+            self.assertIsNone(channel._pending_frame_deadline)
+            self.assertEqual(reader.available, 0)
+
+            # EOF is terminal and repeated reads must not re-enter recv().
+            with patch.object(
+                channel._socket,
+                "recv",
+                side_effect=AssertionError("terminal EOF must not read again"),
+            ):
+                self.assertIsNone(channel.receive_frame())
+        finally:
+            channel.close()
+            peer_socket.close()
+
 
 if __name__ == "__main__":
     unittest.main()
