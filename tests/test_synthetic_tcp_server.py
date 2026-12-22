@@ -421,6 +421,39 @@ class SyntheticTcpServerTests(unittest.TestCase):
             server.close(timeout_seconds=2.0)
 
 
+    def test_close_closes_pending_socket_before_factory_returns(self):
+        entered = threading.Event()
+        release = threading.Event()
+
+        def blocked_factory():
+            entered.set()
+            release.wait()
+            return make_reader()
+
+        server = self.make_server(
+            lambda frame: frame,
+            reader_factory=blocked_factory,
+        )
+        client = None
+        try:
+            client = socket.create_connection(server.start(), timeout=2.0)
+            client.settimeout(2.0)
+            self.assertTrue(entered.wait(2.0))
+
+            # close() must close the accepted socket even while caller code
+            # is blocked, rather than waiting for the factory to return.
+            self.assertFalse(server.close(timeout_seconds=0.2))
+            self.assertEqual(client.recv(1), b"")
+
+            release.set()
+            self.assertTrue(server.close(timeout_seconds=2.0))
+            self.assertEqual(server.active_connections, 0)
+        finally:
+            release.set()
+            if client is not None:
+                client.close()
+            server.close(timeout_seconds=2.0)
+
     def test_oversized_handler_response_closes_only_that_connection(self):
         server = self.make_server(
             lambda frame: frame.upper(),
