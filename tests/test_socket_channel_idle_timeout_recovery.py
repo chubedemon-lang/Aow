@@ -4,8 +4,8 @@ The one-byte framing below is test-only and does not describe the AOW protocol.
 """
 
 import socket
-import time
 import unittest
+from unittest.mock import patch
 
 from server.frame_reader import CallbackFrameReader
 from server.socket_channel import SocketFrameChannel
@@ -28,10 +28,10 @@ class SocketChannelIdleTimeoutTests(unittest.TestCase):
             max_read_chunk_bytes=16,
             max_write_bytes=64,
         )
-        return channel, peer_socket
+        return channel, peer_socket, reader
 
     def test_idle_frame_timeout_does_not_poison_later_frame(self):
-        channel, peer_socket = self._make_channel()
+        channel, peer_socket, _reader = self._make_channel()
         try:
             with self.assertRaises(socket.timeout):
                 channel.receive_frame()
@@ -44,19 +44,35 @@ class SocketChannelIdleTimeoutTests(unittest.TestCase):
             peer_socket.close()
 
     def test_partial_frame_timeout_keeps_original_deadline(self):
-        # Leave a generous scheduling margin: the retry must observe the
-        # expired original deadline rather than wait for a fresh 200 ms.
-        channel, peer_socket = self._make_channel(frame_timeout=0.2)
+        channel, peer_socket, reader = self._make_channel(frame_timeout=0.2)
         try:
             # The synthetic probe expects four bytes; only two arrive.
             peer_socket.sendall(bytes((3,)) + b"x")
-            with self.assertRaises(socket.timeout):
-                channel.receive_frame()
+            with patch(
+                "server.socket_channel.time.monotonic",
+                side_effect=[10.0, 10.02, 10.21],
+            ), patch(
+                "server.socket_channel.select.select",
+                return_value=([channel._socket], [], []),
+            ):
+                with self.assertRaises(socket.timeout):
+                    channel.receive_frame()
 
-            started = time.monotonic()
-            with self.assertRaises(socket.timeout):
-                channel.receive_frame()
-            self.assertLess(time.monotonic() - started, 0.1)
+            self.assertEqual(reader.available, 2)
+            self.assertEqual(reader._buffer.peek(2), bytes((3,)) + b"x")
+            self.assertEqual(channel._pending_frame_deadline, 10.2)
+
+            # A retry must reuse the expired deadline and fail before select().
+            with patch(
+                "server.socket_channel.time.monotonic",
+                return_value=10.22,
+            ), patch(
+                "server.socket_channel.select.select",
+                side_effect=AssertionError("expired deadline must not wait"),
+            ):
+                with self.assertRaises(socket.timeout):
+                    channel.receive_frame()
+            self.assertEqual(reader.available, 2)
         finally:
             channel.close()
             peer_socket.close()
