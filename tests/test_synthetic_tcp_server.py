@@ -249,7 +249,8 @@ class SyntheticTcpServerTests(unittest.TestCase):
         server = self.make_server(
             lambda frame: frame.upper(),
             reader_factory=flaky_factory,
-            max_clients=2,
+            # A failed setup must release its only reserved slot.
+            max_clients=1,
         )
         first = second = None
         try:
