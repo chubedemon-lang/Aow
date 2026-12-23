@@ -33,7 +33,7 @@ class OfflineFrameProbeInstanceIsolationTests(unittest.TestCase):
             malformed.feed(b"\xff")
 
         self.assertEqual(malformed.pending_bytes, 0)
-        self.assertEqual(healthy.feed(b"\x01ok"), [b"ok"])
+        self.assertEqual(healthy.feed(b"\x02ok"), [b"ok"])
         healthy.finish()
 
 
