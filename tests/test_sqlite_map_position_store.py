@@ -919,5 +919,30 @@ class SqliteMapPositionStoreTests(unittest.TestCase):
         ).fetchone())
 
 
+    def test_validated_move_exact_retry_returns_receipt_without_rechecking_clock(self):
+        self.store.create("hero")
+        self.store.enter("hero", "enter", 0, 3, 0, 0)
+        first = self.store.move_validated(
+            "hero", "move-retry", 1, 3, 1, 0,
+            max_speed=1, elapsed_seconds=1.0,
+        )
+
+        # The first accepted transition is durable. A retry replays its
+        # receipt; it must not reinterpret the original request using a new
+        # elapsed interval supplied by a later process/request attempt.
+        replay = self.store.move_validated(
+            "hero", "move-retry", 1, 3, 1, 0,
+            max_speed=1, elapsed_seconds=0.0,
+        )
+
+        self.assertTrue(replay.replayed)
+        self.assertEqual(replay.snapshot, first.snapshot)
+        self.assertEqual(self.store.get("hero"), first.snapshot)
+        self.assertEqual(
+            self.store.verify_integrity(),
+            {"snapshots": 1, "mutations": 2},
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
