@@ -53,6 +53,42 @@ class SqliteSessionTokenCollisionTests(unittest.TestCase):
         self.assertFalse(self.db.in_transaction)
         self.assertEqual(self.store.resolve(existing), 303)
 
+    def test_transactional_collision_preserves_callers_work_for_commit(self):
+        existing = self.store.issue(505)
+        self.db.execute(
+            "CREATE TABLE caller_audit (event TEXT PRIMARY KEY)"
+        )
+        self.db.execute("BEGIN IMMEDIATE")
+        self.db.execute(
+            "INSERT INTO caller_audit(event) VALUES (?)", ("before",)
+        )
+
+        with patch("server.sqlite_session_store.secrets.token_urlsafe",
+                   return_value=existing):
+            with self.assertRaises(sqlite3.IntegrityError):
+                self.store.issue_in_transaction(606)
+
+        self.assertTrue(self.db.in_transaction)
+        self.db.execute(
+            "INSERT INTO caller_audit(event) VALUES (?)", ("after",)
+        )
+        self.db.commit()
+
+        self.assertFalse(self.db.in_transaction)
+        self.assertEqual(
+            self.db.execute(
+                "SELECT event FROM caller_audit ORDER BY event"
+            ).fetchall(),
+            [("after",), ("before",)],
+        )
+        self.assertEqual(self.store.resolve(existing), 505)
+        self.assertEqual(
+            self.db.execute(
+                "SELECT account_id FROM durable_sessions ORDER BY account_id"
+            ).fetchall(),
+            [(505,)],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
