@@ -944,5 +944,34 @@ class SqliteMapPositionStoreTests(unittest.TestCase):
         )
 
 
+    def test_validated_move_receipt_survives_database_reopen(self):
+        self.store.create("hero")
+        self.store.enter("hero", "validated-enter", 0, 3, 0, 0)
+        first = self.store.move_validated(
+            "hero", "validated-persist", 1, 3, 4, 0,
+            max_speed=4, elapsed_seconds=1.0,
+        )
+        self.assertFalse(first.replayed)
+        self.db.close()
+
+        reopened = sqlite3.connect(
+            self.path, timeout=10, isolation_level=None
+        )
+        self.addCleanup(reopened.close)
+        store = SqliteMapPositionStore(reopened)
+
+        self.assertEqual(store.get("hero"), first.snapshot)
+        replay = store.move_validated(
+            "hero", "validated-persist", 1, 3, 4, 0,
+            max_speed=4, elapsed_seconds=0.0,
+        )
+        self.assertTrue(replay.replayed)
+        self.assertEqual(replay.snapshot, first.snapshot)
+        self.assertEqual(
+            store.verify_integrity(),
+            {"snapshots": 1, "mutations": 2},
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
