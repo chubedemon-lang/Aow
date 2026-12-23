@@ -3,6 +3,7 @@ import sqlite3
 import unittest
 from unittest.mock import patch
 
+from server.sessions import SessionError
 from server.sqlite_session_store import SqliteSessionStore
 
 
@@ -130,6 +131,61 @@ class SqliteSessionTokenCollisionTests(unittest.TestCase):
                 "SELECT account_id FROM durable_sessions"
             ).fetchall(),
             [(707,)],
+        )
+
+
+    def test_rotation_rejections_preserve_caller_transaction(self):
+        existing = self.store.issue(808)
+        missing = "M" * 43
+        self.db.execute(
+            "CREATE TABLE caller_audit (event TEXT PRIMARY KEY)"
+        )
+
+        for label, candidate, now in (
+            ("missing", missing, 50_000.0),
+            ("expired", existing, 50_120.0),
+        ):
+            with self.subTest(reason=label):
+                self.now = now
+                self.db.execute("BEGIN IMMEDIATE")
+                self.db.execute(
+                    "INSERT INTO caller_audit(event) VALUES (?)",
+                    (label + "-before",),
+                )
+
+                with self.assertRaises(SessionError):
+                    self.store.rotate_in_transaction(candidate)
+
+                self.assertTrue(self.db.in_transaction)
+                self.assertEqual(
+                    self.db.execute(
+                        "SELECT account_id FROM durable_sessions"
+                    ).fetchall(),
+                    [(808,)],
+                )
+                self.db.execute(
+                    "INSERT INTO caller_audit(event) VALUES (?)",
+                    (label + "-after",),
+                )
+                self.db.commit()
+                self.assertFalse(self.db.in_transaction)
+
+        self.assertEqual(
+            self.db.execute(
+                "SELECT event FROM caller_audit ORDER BY event"
+            ).fetchall(),
+            [
+                ("expired-after",),
+                ("expired-before",),
+                ("missing-after",),
+                ("missing-before",),
+            ],
+        )
+        self.assertEqual(
+            self.db.execute(
+                "SELECT account_id FROM durable_sessions"
+            ).fetchall(),
+            [(808,)],
         )
 
 
