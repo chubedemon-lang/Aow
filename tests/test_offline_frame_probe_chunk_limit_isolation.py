@@ -20,7 +20,7 @@ class OfflineFrameProbeChunkLimitIsolationTests(unittest.TestCase):
         with self.assertRaisesRegex(FrameDecodeError, "failed"):
             oversized.feed(b"")
 
-        self.assertEqual(healthy.feed(b"\\x02"), [])
+        self.assertEqual(healthy.feed(b"\x02"), [])
         self.assertEqual(healthy.pending_bytes, 1)
         self.assertEqual(healthy.feed(b"ok"), [b"ok"])
         healthy.finish()
