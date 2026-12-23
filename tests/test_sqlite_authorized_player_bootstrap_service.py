@@ -442,8 +442,10 @@ class SqliteAuthorizedPlayerBootstrapServiceTests(unittest.TestCase):
                 self.path, timeout=10, isolation_level=None
             )
             try:
-                writer_inventory = SqliteInventoryStore(writer_db)
+                # Signal before the store constructor attempts SQLite schema
+                # checks/writes, which may itself wait on the reader's lock.
                 writer_started.set()
+                writer_inventory = SqliteInventoryStore(writer_db)
                 outcome["mutation"] = writer_inventory.apply(
                     str(self.character_id),
                     "during-bootstrap-snapshot",
@@ -452,7 +454,6 @@ class SqliteAuthorizedPlayerBootstrapServiceTests(unittest.TestCase):
                 )
             except BaseException as exc:
                 outcome["write_error"] = exc
-                writer_started.set()
             finally:
                 writer_db.close()
                 writer_done.set()
