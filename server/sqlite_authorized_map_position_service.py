@@ -71,6 +71,27 @@ class SqliteAuthorizedMapPositionService:
                 owned_id, request_id, expected_revision, map_id, x, y
             )
 
+    def move_validated(
+        self, token: str, character_id: int, request_id: str,
+        expected_revision: int, map_id: int, x: int, y: int, *,
+        max_speed, elapsed_seconds, epsilon=1e-6,
+    ) -> MapPositionMutation:
+        """Authorize and persist a synthetic speed-validated map move.
+
+        elapsed_seconds must be measured by trusted server-side monotonic
+        timing; never forward a client timestamp or client-supplied interval.
+        This facade adds the same session and character-ownership boundary as
+        other map operations. It does not define AOW movement rules.
+        """
+        with authorized_character_transaction(
+            self.db, self.authorizer, token, character_id
+        ) as owned_id:
+            return self.positions.move_validated(
+                owned_id, request_id, expected_revision, map_id, x, y,
+                max_speed=max_speed, elapsed_seconds=elapsed_seconds,
+                epsilon=epsilon,
+            )
+
     def leave_map(self, token: str, character_id: int, request_id: str,
                   expected_revision: int, map_id: int) -> MapPositionMutation:
         with authorized_character_transaction(

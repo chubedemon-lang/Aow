@@ -6,6 +6,7 @@ import threading
 import unittest
 
 from server.sessions import SessionError
+from server.movement_validation import MovementError
 from server.sqlite_authorized_map_position_service import (
     SqliteAuthorizedMapPositionService,
 )
@@ -239,6 +240,71 @@ class SqliteAuthorizedMapPositionServiceTests(unittest.TestCase):
         )
         with self.assertRaises(SessionError):
             self.service.get_position(self.owner_token, 101)
+
+
+    def test_owner_can_make_speed_validated_move_and_replay_receipt(self):
+        self.service.create_position(self.owner_token, 101)
+        self.service.enter_map(
+            self.owner_token, 101, "validated-enter", 0, 7, 0, 0
+        )
+
+        first = self.service.move_validated(
+            self.owner_token, 101, "validated-move", 1, 7, 1, 0,
+            max_speed=1, elapsed_seconds=1.0,
+        )
+        self.assertFalse(first.replayed)
+        self.assertEqual(
+            first.snapshot, MapPosition(7, Position(1, 0), 2)
+        )
+
+        replay = self.service.move_validated(
+            self.owner_token, 101, "validated-move", 1, 7, 1, 0,
+            max_speed=1, elapsed_seconds=0.0,
+        )
+        self.assertTrue(replay.replayed)
+        self.assertEqual(replay.snapshot, first.snapshot)
+        self.assertEqual(
+            self.service.positions.verify_integrity(),
+            {"snapshots": 1, "mutations": 2},
+        )
+
+    def test_foreign_account_cannot_use_validated_movement(self):
+        self.service.create_position(self.owner_token, 101)
+        self.service.enter_map(
+            self.owner_token, 101, "validated-owner-enter", 0, 7, 0, 0
+        )
+        with self.assertRaises(SessionError):
+            self.service.move_validated(
+                self.other_token, 101, "foreign-validated-move", 1, 7, 1, 0,
+                max_speed=1, elapsed_seconds=1.0,
+            )
+        self.assertEqual(
+            self.service.get_position(self.owner_token, 101),
+            MapPosition(7, Position(0, 0), 1),
+        )
+        self.assertEqual(
+            self.service.positions.verify_integrity(),
+            {"snapshots": 1, "mutations": 1},
+        )
+
+    def test_speed_rejection_does_not_create_authorized_move_receipt(self):
+        self.service.create_position(self.owner_token, 101)
+        self.service.enter_map(
+            self.owner_token, 101, "speed-enter", 0, 7, 0, 0
+        )
+        with self.assertRaises(MovementError):
+            self.service.move_validated(
+                self.owner_token, 101, "too-fast", 1, 7, 100, 0,
+                max_speed=1, elapsed_seconds=1.0,
+            )
+        self.assertEqual(
+            self.service.get_position(self.owner_token, 101),
+            MapPosition(7, Position(0, 0), 1),
+        )
+        self.assertEqual(
+            self.service.positions.verify_integrity(),
+            {"snapshots": 1, "mutations": 1},
+        )
 
 
 if __name__ == "__main__":
