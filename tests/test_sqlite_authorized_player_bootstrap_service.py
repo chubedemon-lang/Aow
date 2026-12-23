@@ -413,5 +413,84 @@ class SqliteAuthorizedPlayerBootstrapServiceTests(unittest.TestCase):
         self.assertFalse(self.db.in_transaction)
 
 
+    def test_inventory_mutation_waits_for_complete_bootstrap_snapshot(self):
+        writer_db = sqlite3.connect(
+            self.path, timeout=10, isolation_level=None
+        )
+        self.addCleanup(writer_db.close)
+        writer_inventory = SqliteInventoryStore(writer_db)
+
+        entered_inventory = threading.Event()
+        release_inventory = threading.Event()
+        writer_started = threading.Event()
+        writer_done = threading.Event()
+        outcome = {}
+        original_get = self.service.inventories.get
+
+        def paused_get(character_id):
+            entered_inventory.set()
+            if not release_inventory.wait(5):
+                raise TimeoutError("test did not release bootstrap inventory read")
+            return original_get(character_id)
+
+        self.service.inventories.get = paused_get
+
+        def read_snapshot():
+            try:
+                outcome["snapshot"] = self.service.get_snapshot(
+                    self.owner_token, self.character_id
+                )
+            except BaseException as exc:
+                outcome["read_error"] = exc
+
+        def mutate_inventory():
+            try:
+                writer_started.set()
+                outcome["mutation"] = writer_inventory.apply(
+                    str(self.character_id),
+                    "during-bootstrap-snapshot",
+                    1,
+                    [("potion", 1)],
+                )
+            except BaseException as exc:
+                outcome["write_error"] = exc
+            finally:
+                writer_done.set()
+
+        reader = threading.Thread(target=read_snapshot)
+        writer = threading.Thread(target=mutate_inventory)
+        reader.start()
+        self.assertTrue(entered_inventory.wait(5))
+        writer.start()
+        self.assertTrue(writer_started.wait(5))
+        try:
+            self.assertFalse(
+                writer_done.wait(0.2),
+                "inventory mutation must wait for the complete bootstrap snapshot",
+            )
+        finally:
+            release_inventory.set()
+
+        reader.join(5)
+        writer.join(5)
+        self.assertFalse(reader.is_alive())
+        self.assertFalse(writer.is_alive())
+        self.assertNotIn("read_error", outcome)
+        self.assertNotIn("write_error", outcome)
+        self.assertEqual(outcome["snapshot"].inventory.revision, 1)
+        self.assertEqual(
+            outcome["snapshot"].inventory.items,
+            (("ore", 2), ("potion", 3)),
+        )
+        self.assertEqual(outcome["mutation"].snapshot.revision, 2)
+        self.assertEqual(
+            self.service.get_snapshot(
+                self.owner_token, self.character_id
+            ).inventory.items,
+            (("ore", 2), ("potion", 4)),
+        )
+        self.assertFalse(self.db.in_transaction)
+
+
 if __name__ == "__main__":
     unittest.main()
