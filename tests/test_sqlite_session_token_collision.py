@@ -1,0 +1,58 @@
+"""Collision rollback tests for durable synthetic sessions, not APK login tests."""
+import sqlite3
+import unittest
+from unittest.mock import patch
+
+from server.sqlite_session_store import SqliteSessionStore
+
+
+class SqliteSessionTokenCollisionTests(unittest.TestCase):
+    def setUp(self):
+        self.db = sqlite3.connect(":memory:", isolation_level=None)
+        self.addCleanup(self.db.close)
+        self.now = 50_000.0
+        self.store = SqliteSessionStore(
+            self.db, ttl_seconds=120, clock=lambda: self.now
+        )
+
+    def test_public_issue_rolls_back_token_digest_collision(self):
+        existing = self.store.issue(101)
+        with patch("server.sqlite_session_store.secrets.token_urlsafe",
+                   return_value=existing):
+            with self.assertRaises(sqlite3.IntegrityError):
+                self.store.issue(202)
+
+        self.assertFalse(self.db.in_transaction)
+        self.assertEqual(self.store.resolve(existing), 101)
+        self.assertEqual(
+            self.db.execute(
+                "SELECT account_id FROM durable_sessions"
+            ).fetchall(),
+            [(101,)],
+        )
+
+    def test_transactional_issue_leaves_rollback_to_caller_on_collision(self):
+        existing = self.store.issue(303)
+        self.db.execute("BEGIN IMMEDIATE")
+        try:
+            with patch("server.sqlite_session_store.secrets.token_urlsafe",
+                       return_value=existing):
+                with self.assertRaises(sqlite3.IntegrityError):
+                    self.store.issue_in_transaction(404)
+
+            self.assertTrue(self.db.in_transaction)
+            self.assertEqual(
+                self.db.execute(
+                    "SELECT account_id FROM durable_sessions"
+                ).fetchall(),
+                [(303,)],
+            )
+        finally:
+            self.db.rollback()
+
+        self.assertFalse(self.db.in_transaction)
+        self.assertEqual(self.store.resolve(existing), 303)
+
+
+if __name__ == "__main__":
+    unittest.main()
