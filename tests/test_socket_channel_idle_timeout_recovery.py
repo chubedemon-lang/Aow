@@ -109,9 +109,8 @@ class SocketChannelIdleTimeoutTests(unittest.TestCase):
             self.assertEqual(reader.available, 0)
 
             # EOF is terminal and repeated reads must not re-enter recv().
-            with patch.object(
-                channel._socket,
-                "recv",
+            with patch(
+                "server.socket_channel.read_next_frame",
                 side_effect=AssertionError("terminal EOF must not read again"),
             ):
                 self.assertIsNone(channel.receive_frame())
