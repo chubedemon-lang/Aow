@@ -90,5 +90,48 @@ class SqliteSessionTokenCollisionTests(unittest.TestCase):
         )
 
 
+    def test_rotation_collision_rolls_back_savepoint_but_preserves_caller_transaction(self):
+        existing = self.store.issue(707)
+        self.db.execute(
+            "CREATE TABLE caller_audit (event TEXT PRIMARY KEY)"
+        )
+        self.db.execute("BEGIN IMMEDIATE")
+        self.db.execute(
+            "INSERT INTO caller_audit(event) VALUES (?)", ("before",)
+        )
+
+        with patch("server.sqlite_session_store.secrets.token_urlsafe",
+                   return_value=existing):
+            with self.assertRaises(sqlite3.IntegrityError):
+                self.store.rotate_in_transaction(existing)
+
+        self.assertTrue(self.db.in_transaction)
+        self.assertEqual(
+            self.db.execute(
+                "SELECT token_hash FROM durable_sessions"
+            ).fetchall(),
+            [(self.store._digest(existing),)],
+        )
+        self.db.execute(
+            "INSERT INTO caller_audit(event) VALUES (?)", ("after",)
+        )
+        self.db.commit()
+
+        self.assertFalse(self.db.in_transaction)
+        self.assertEqual(
+            self.db.execute(
+                "SELECT event FROM caller_audit ORDER BY event"
+            ).fetchall(),
+            [("after",), ("before",)],
+        )
+        self.assertEqual(self.store.resolve(existing), 707)
+        self.assertEqual(
+            self.db.execute(
+                "SELECT account_id FROM durable_sessions"
+            ).fetchall(),
+            [(707,)],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
