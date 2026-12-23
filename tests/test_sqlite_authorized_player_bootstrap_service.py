@@ -414,12 +414,6 @@ class SqliteAuthorizedPlayerBootstrapServiceTests(unittest.TestCase):
 
 
     def test_inventory_mutation_waits_for_complete_bootstrap_snapshot(self):
-        writer_db = sqlite3.connect(
-            self.path, timeout=10, isolation_level=None
-        )
-        self.addCleanup(writer_db.close)
-        writer_inventory = SqliteInventoryStore(writer_db)
-
         entered_inventory = threading.Event()
         release_inventory = threading.Event()
         writer_started = threading.Event()
@@ -444,7 +438,11 @@ class SqliteAuthorizedPlayerBootstrapServiceTests(unittest.TestCase):
                 outcome["read_error"] = exc
 
         def mutate_inventory():
+            writer_db = sqlite3.connect(
+                self.path, timeout=10, isolation_level=None
+            )
             try:
+                writer_inventory = SqliteInventoryStore(writer_db)
                 writer_started.set()
                 outcome["mutation"] = writer_inventory.apply(
                     str(self.character_id),
@@ -454,7 +452,9 @@ class SqliteAuthorizedPlayerBootstrapServiceTests(unittest.TestCase):
                 )
             except BaseException as exc:
                 outcome["write_error"] = exc
+                writer_started.set()
             finally:
+                writer_db.close()
                 writer_done.set()
 
         reader = threading.Thread(target=read_snapshot)
