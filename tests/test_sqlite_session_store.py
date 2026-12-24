@@ -1657,8 +1657,14 @@ class SqliteSessionStoreTests(unittest.TestCase):
             read_only.execute("SELECT count(*) FROM durable_sessions").fetchone()[0],
             2,
         )
+        # The audit is read-only; explicit expiry resolution on the writable
+        # owner connection remains responsible for deleting an expired row.
         with self.assertRaisesRegex(SessionError, "expired"):
-            audit_store.resolve(token)
+            self.store.resolve(token)
+        self.assertEqual(
+            read_only.execute("SELECT count(*) FROM durable_sessions").fetchone()[0],
+            1,
+        )
 
 
 if __name__ == "__main__":
