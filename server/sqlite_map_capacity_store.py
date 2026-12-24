@@ -440,6 +440,10 @@ class SqliteMapCapacityStore:
                 for _, character_id, _ in rows
                 if character_id is not None
             )
+            if len(members) > capacity:
+                raise MapCapacityStoreError(
+                    "map capacity is below current membership"
+                )
             return {"capacity": capacity, "members": members}
 
     def verify_integrity(self):
