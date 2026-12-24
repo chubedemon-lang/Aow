@@ -482,13 +482,17 @@ class SqliteAuthorizedCharacterServiceTests(unittest.TestCase):
         errors = []
         revoked_counts = []
 
-        def trace(statement):
-            if statement.strip().rstrip(";").upper() == "BEGIN IMMEDIATE":
-                transaction_started.set()
-                if not release_reader.wait(timeout=10):
-                    raise RuntimeError("test did not release bootstrap reader")
+        original_resolve = reader_service.sessions.resolve_in_transaction
 
-        reader_db.set_trace_callback(trace)
+        def pause_after_transaction_begins(token):
+            # get_with_initial_state() calls this only after BEGIN IMMEDIATE,
+            # so the event marks the protected transaction boundary directly.
+            transaction_started.set()
+            if not release_reader.wait(timeout=10):
+                raise RuntimeError("test did not release bootstrap reader")
+            return original_resolve(token)
+
+        reader_service.sessions.resolve_in_transaction = pause_after_transaction_begins
 
         def read_bootstrap():
             try:
