@@ -6,6 +6,7 @@ import threading
 import unittest
 
 from server.sessions import SessionError
+from server.sqlite_session_store import SqliteSessionStore
 from server.sqlite_authorized_map_service import SqliteAuthorizedMapService
 from server.sqlite_map_position_store import (
     MapPositionAlreadyExists,
