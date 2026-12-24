@@ -10,7 +10,10 @@ from server.movement_validation import MovementError
 from server.sqlite_authorized_map_position_service import (
     SqliteAuthorizedMapPositionService,
 )
-from server.sqlite_map_position_store import MapPositionAlreadyExists
+from server.sqlite_map_position_store import (
+    MapPositionAlreadyExists,
+    MapPositionRevisionConflict,
+)
 from server.sqlite_session_store import SqliteSessionStore
 from server.synthetic_map_position import MapPosition, Position
 
@@ -304,6 +307,61 @@ class SqliteAuthorizedMapPositionServiceTests(unittest.TestCase):
         self.assertEqual(
             self.service.positions.verify_integrity(),
             {"snapshots": 1, "mutations": 1},
+        )
+
+
+    def test_concurrent_moves_from_same_revision_allow_only_one_winner(self):
+        self.service.create_position(self.owner_token, 101)
+        self.service.enter_map(
+            self.owner_token, 101, "concurrent-enter", 0, 7, 0, 0
+        )
+        other_db = sqlite3.connect(
+            self.path, timeout=10, isolation_level=None,
+            check_same_thread=False,
+        )
+        self.addCleanup(other_db.close)
+        other_service = SqliteAuthorizedMapPositionService(
+            other_db, ttl_seconds=30, clock=lambda: self.now[0]
+        )
+
+        start = threading.Barrier(2)
+        outcomes = []
+
+        def move(service, request_id, x):
+            try:
+                start.wait(5)
+                result = service.move(
+                    self.owner_token, 101, request_id, 1, 7, x, 0
+                )
+                outcomes.append(("success", result))
+            except BaseException as exc:
+                outcomes.append(("error", exc))
+
+        threads = (
+            threading.Thread(
+                target=move, args=(self.service, "concurrent-a", 1)
+            ),
+            threading.Thread(
+                target=move, args=(other_service, "concurrent-b", 2)
+            ),
+        )
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(10)
+            self.assertFalse(thread.is_alive())
+
+        successes = [item for kind, item in outcomes if kind == "success"]
+        errors = [item for kind, item in outcomes if kind == "error"]
+        self.assertEqual(len(successes), 1)
+        self.assertEqual(len(errors), 1)
+        self.assertIsInstance(errors[0], MapPositionRevisionConflict)
+        self.assertEqual(
+            self.service.get_position(self.owner_token, 101).revision, 2
+        )
+        self.assertEqual(
+            self.service.positions.verify_integrity(),
+            {"snapshots": 1, "mutations": 2},
         )
 
 
