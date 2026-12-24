@@ -395,6 +395,33 @@ class SqliteMapCapacityStoreTests(unittest.TestCase):
         self.db.rollback()
         self.assertFalse(self.db.in_transaction)
 
+    def test_snapshot_rejects_membership_left_on_a_different_map(self):
+        self.capacity.configure_map(7, 1)
+        self.positions.enter("alpha", "alpha-enter", 0, 7, 1, 2)
+        self.capacity.reconcile("alpha", 7)
+        self.db.execute(
+            "UPDATE map_position_snapshots SET map_id=? WHERE character_id=?",
+            (8, "alpha"),
+        )
+
+        with self.assertRaisesRegex(
+            MapCapacityStoreError, "membership projection is inconsistent"
+        ):
+            self.capacity.snapshot(7)
+
+    def test_snapshot_rejects_position_missing_from_membership_projection(self):
+        self.capacity.configure_map(7, 1)
+        self.positions.enter("alpha", "alpha-enter", 0, 7, 1, 2)
+        self.capacity.reconcile("alpha", 7)
+        self.db.execute(
+            "DELETE FROM map_capacity_members WHERE character_id=?", ("alpha",)
+        )
+
+        with self.assertRaisesRegex(
+            MapCapacityStoreError, "membership projection is inconsistent"
+        ):
+            self.capacity.snapshot(7)
+
 
 if __name__ == "__main__":
     unittest.main()
