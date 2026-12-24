@@ -99,6 +99,7 @@ on:
       - 'docs/AUTHORIZED_SYNTHETIC_VERTICAL_SLICE.md'
       - 'server/sqlite_account_auth_service.py'
       - 'server/sqlite_authorized_character_service.py'
+      - 'tests/test_sqlite_authorized_character_service.py'
       - 'server/sqlite_authorized_map_service.py'
       - 'server/sqlite_authorized_inventory_service.py'
       - 'server/sqlite_authorized_quest_inventory_award_service.py'
