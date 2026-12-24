@@ -1583,5 +1583,52 @@ class SqliteSessionStoreTests(unittest.TestCase):
         self.assertFalse(self.db.in_transaction)
 
 
+
+    def test_revoke_all_for_account_serializes_with_authorized_transaction(self):
+        first = self.store.issue(93)
+        second = self.store.issue(93)
+        other = self.store.issue(94)
+
+        second_connection = sqlite3.connect(
+            self.path, timeout=10, isolation_level=None
+        )
+        self.addCleanup(second_connection.close)
+        second_store = SqliteSessionStore(
+            second_connection, ttl_seconds=60, clock=lambda: self.now
+        )
+        # Fail immediately if revoke-all attempts to cross the active writer.
+        second_connection.execute("PRAGMA busy_timeout = 0")
+        self.db.execute(
+            "CREATE TABLE protected_state (account_id INTEGER NOT NULL, value TEXT NOT NULL)"
+        )
+
+        with self.store.authorized_transaction(first) as account_id:
+            self.assertEqual(account_id, 93)
+            with self.assertRaisesRegex(sqlite3.OperationalError, "locked"):
+                second_store.revoke_all_for_account(93)
+            self.assertTrue(self.db.in_transaction)
+            self.db.execute(
+                "INSERT INTO protected_state(account_id, value) VALUES (?, ?)",
+                (account_id, "committed-before-revoke-all"),
+            )
+
+        # The protected transaction commits first; revoke-all then removes
+        # every session for the account without touching another account.
+        self.assertEqual(second_store.revoke_all_for_account(93), 2)
+        self.assertEqual(second_store.revoke_all_for_account(93), 0)
+        self.assertEqual(self.store.resolve(other), 94)
+        for token in (first, second):
+            with self.subTest(token_hash=hashlib.sha256(token.encode()).hexdigest()[:8]):
+                with self.assertRaises(SessionError):
+                    self.store.resolve(token)
+        self.assertEqual(
+            self.db.execute(
+                "SELECT value FROM protected_state WHERE account_id=93"
+            ).fetchone()[0],
+            "committed-before-revoke-all",
+        )
+        self.assertFalse(self.db.in_transaction)
+
+
 if __name__ == "__main__":
     unittest.main()
