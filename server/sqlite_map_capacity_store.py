@@ -400,7 +400,25 @@ class SqliteMapCapacityStore:
         with self._lock:
             self._validate_connection_constraints()
             rows = self.db.execute(
-                """SELECT l.capacity, m.character_id
+                """SELECT l.capacity, m.character_id,
+                          EXISTS (
+                              SELECT 1
+                              FROM map_position_snapshots AS p
+                              LEFT JOIN map_capacity_members AS projected
+                                ON projected.character_id = p.character_id
+                               AND projected.map_id = p.map_id
+                              WHERE p.map_id = l.map_id
+                                AND projected.character_id IS NULL
+                          )
+                          OR EXISTS (
+                              SELECT 1
+                              FROM map_capacity_members AS projected
+                              LEFT JOIN map_position_snapshots AS p
+                                ON p.character_id = projected.character_id
+                               AND p.map_id = projected.map_id
+                              WHERE projected.map_id = l.map_id
+                                AND p.character_id IS NULL
+                          )
                    FROM map_capacity_limits AS l
                    LEFT JOIN map_capacity_members AS m
                      ON m.map_id = l.map_id
@@ -413,9 +431,13 @@ class SqliteMapCapacityStore:
             capacity = rows[0][0]
             if type(capacity) is not int or not 1 <= capacity <= _MAX_CAPACITY:
                 raise MapCapacityStoreError("invalid stored map capacity")
+            if rows[0][2] != 0:
+                raise MapCapacityStoreError(
+                    "map capacity membership projection is inconsistent"
+                )
             members = frozenset(
                 self._character_id(character_id)
-                for _, character_id in rows
+                for _, character_id, _ in rows
                 if character_id is not None
             )
             return {"capacity": capacity, "members": members}
