@@ -429,5 +429,31 @@ class EvidenceGateTests(unittest.TestCase):
         self.assertEqual(by_stage["login"].missing, ("login",))
 
 
+    def test_repeated_framing_observation_of_same_trace_does_not_unlock(self):
+        records = [
+            evidence("transport"),
+            evidence("framing", trace_sha256="1" * 64),
+            evidence("framing", trace_sha256="1" * 64),
+        ]
+        result = {item.stage: item for item in evaluate_approved(records)}
+        self.assertTrue(result["transport"].ready)
+        self.assertFalse(result["framing"].ready)
+        self.assertEqual(result["framing"].missing, ("framing",))
+
+    def test_framing_records_without_private_trace_fingerprints_do_not_unlock(self):
+        first = evidence("framing", trace_sha256=None)
+        second = Evidence(
+            first.topic, first.artifact_sha256, "second independently described observation",
+            first.method, first.verified, first.test_reference, first.reproduction,
+            trace_sha256=None,
+        )
+        result = {item.stage: item for item in evaluate_approved([
+            evidence("transport"), first, second
+        ])}
+        self.assertTrue(result["transport"].ready)
+        self.assertFalse(result["framing"].ready)
+        self.assertEqual(result["framing"].missing, ("framing",))
+
+
 if __name__ == "__main__":
     unittest.main()
