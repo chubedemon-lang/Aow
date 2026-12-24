@@ -455,5 +455,25 @@ class EvidenceGateTests(unittest.TestCase):
         self.assertEqual(result["framing"].missing, ("framing",))
 
 
+    def test_two_distinct_framing_traces_need_both_explicit_approvals(self):
+        transport = evidence("transport")
+        first = evidence("framing", trace_sha256="1" * 64)
+        second = evidence("framing", trace_sha256="2" * 64)
+
+        # A distinct trace fingerprint is not enough: its exact Evidence
+        # record must also be present in the operator-reviewed allowlist.
+        approved = (
+            evidence_record_digest(transport),
+            evidence_record_digest(first),
+        )
+        result = {item.stage: item for item in evaluate_evidence(
+            [transport, first, second],
+            approved_evidence_digests=approved,
+        )}
+        self.assertTrue(result["transport"].ready)
+        self.assertFalse(result["framing"].ready)
+        self.assertEqual(result["framing"].missing, ("framing",))
+
+
 if __name__ == "__main__":
     unittest.main()
