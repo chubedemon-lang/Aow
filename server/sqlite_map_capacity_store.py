@@ -388,6 +388,38 @@ class SqliteMapCapacityStore:
                 ).fetchall()
             )
 
+    def snapshot(self, map_id: int):
+        """Read one consistent capacity-and-membership view in one SQL statement.
+
+        Returns None for an unconfigured map. A configured map returns its
+        integer capacity and immutable member set from the same SQLite read
+        snapshot, avoiding a torn view across separate capacity()/members()
+        calls. This is synthetic local state, not an AOW map contract.
+        """
+        map_id = self._map_id(map_id)
+        with self._lock:
+            self._validate_connection_constraints()
+            rows = self.db.execute(
+                """SELECT l.capacity, m.character_id
+                   FROM map_capacity_limits AS l
+                   LEFT JOIN map_capacity_members AS m
+                     ON m.map_id = l.map_id
+                   WHERE l.map_id = ?
+                   ORDER BY m.character_id""",
+                (map_id,),
+            ).fetchall()
+            if not rows:
+                return None
+            capacity = rows[0][0]
+            if type(capacity) is not int or not 1 <= capacity <= _MAX_CAPACITY:
+                raise MapCapacityStoreError("invalid stored map capacity")
+            members = frozenset(
+                self._character_id(character_id)
+                for _, character_id in rows
+                if character_id is not None
+            )
+            return {"capacity": capacity, "members": members}
+
     def verify_integrity(self):
         """Check SQLite integrity and agreement with the position projection.
 
