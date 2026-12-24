@@ -483,7 +483,7 @@ class SqliteAuthorizedCharacterServiceTests(unittest.TestCase):
         revoked_counts = []
 
         def trace(statement):
-            if statement.strip().upper() == "BEGIN IMMEDIATE":
+            if statement.strip().rstrip(";").upper() == "BEGIN IMMEDIATE":
                 transaction_started.set()
                 if not release_reader.wait(timeout=10):
                     raise RuntimeError("test did not release bootstrap reader")
