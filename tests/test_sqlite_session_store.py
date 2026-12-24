@@ -1630,5 +1630,36 @@ class SqliteSessionStoreTests(unittest.TestCase):
         self.assertFalse(self.db.in_transaction)
 
 
+    def test_integrity_audit_runs_on_read_only_connection(self):
+        token = self.store.issue(742)
+        self.now += 60
+        self.store.issue(743, ttl_seconds=120)
+
+        read_only = sqlite3.connect(
+            f"file:{self.path}?mode=ro", uri=True,
+            timeout=10, isolation_level=None,
+        )
+        self.addCleanup(read_only.close)
+        audit_store = SqliteSessionStore(
+            read_only, ttl_seconds=60, clock=lambda: self.now
+        )
+
+        self.assertEqual(
+            audit_store.verify_integrity(),
+            {
+                "session_count": 2,
+                "active_session_count": 1,
+                "expired_session_count": 1,
+            },
+        )
+        self.assertFalse(read_only.in_transaction)
+        self.assertEqual(
+            read_only.execute("SELECT count(*) FROM durable_sessions").fetchone()[0],
+            2,
+        )
+        with self.assertRaisesRegex(SessionError, "expired"):
+            audit_store.resolve(token)
+
+
 if __name__ == "__main__":
     unittest.main()
