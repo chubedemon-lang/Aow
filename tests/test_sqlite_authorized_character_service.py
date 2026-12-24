@@ -477,10 +477,18 @@ class SqliteAuthorizedCharacterServiceTests(unittest.TestCase):
 
         transaction_started = threading.Event()
         release_reader = threading.Event()
+        revocation_attempted = threading.Event()
         revocation_finished = threading.Event()
         snapshots = []
         errors = []
         revoked_counts = []
+
+        # Observe the revoker connection's first SQL statement. The callback
+        # fires immediately before SQLite executes BEGIN IMMEDIATE, proving
+        # the competing writer has actually reached the lock boundary.
+        revoker_db.set_trace_callback(
+            lambda _statement: revocation_attempted.set()
+        )
 
         original_resolve = reader_service.sessions.resolve_in_transaction
 
@@ -518,6 +526,7 @@ class SqliteAuthorizedCharacterServiceTests(unittest.TestCase):
         try:
             self.assertTrue(transaction_started.wait(timeout=5))
             revoker_thread.start()
+            self.assertTrue(revocation_attempted.wait(timeout=5))
             self.assertFalse(
                 revocation_finished.wait(timeout=0.05),
                 "account revocation must wait for the protected bootstrap read",
