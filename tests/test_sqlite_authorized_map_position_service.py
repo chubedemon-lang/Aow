@@ -365,5 +365,79 @@ class SqliteAuthorizedMapPositionServiceTests(unittest.TestCase):
         )
 
 
+    def test_session_revocation_serializes_with_validated_move(self):
+        self.service.create_position(self.owner_token, 101)
+        self.service.enter_map(
+            self.owner_token, 101, "validated-revoke-enter", 0, 7, 0, 0
+        )
+        entered = threading.Event()
+        release = threading.Event()
+        revoke_started = threading.Event()
+        revoke_done = threading.Event()
+        outcome = {}
+        original_move = self.service.positions.move_validated
+
+        def paused_move(*args, **kwargs):
+            entered.set()
+            if not release.wait(5):
+                raise TimeoutError("test did not release validated movement")
+            return original_move(*args, **kwargs)
+
+        self.service.positions.move_validated = paused_move
+
+        def mutate():
+            try:
+                outcome["mutation"] = self.service.move_validated(
+                    self.owner_token, 101, "atomic-revoke-validated", 1, 7,
+                    1, 0, max_speed=1, elapsed_seconds=1.0,
+                )
+            except Exception as exc:
+                outcome["mutation_error"] = exc
+
+        def revoke():
+            connection = sqlite3.connect(
+                self.path, timeout=10, isolation_level=None
+            )
+            try:
+                sessions = SqliteSessionStore(
+                    connection, ttl_seconds=30, clock=lambda: self.now[0]
+                )
+                revoke_started.set()
+                outcome["revoked"] = sessions.revoke(self.owner_token)
+            except Exception as exc:
+                outcome["revoke_error"] = exc
+            finally:
+                connection.close()
+                revoke_done.set()
+
+        mutation_thread = threading.Thread(target=mutate)
+        revoke_thread = threading.Thread(target=revoke)
+        mutation_thread.start()
+        self.assertTrue(entered.wait(5))
+        revoke_thread.start()
+        self.assertTrue(revoke_started.wait(5))
+        try:
+            self.assertFalse(revoke_done.wait(0.2))
+        finally:
+            release.set()
+        mutation_thread.join(5)
+        revoke_thread.join(5)
+        self.assertFalse(mutation_thread.is_alive())
+        self.assertFalse(revoke_thread.is_alive())
+        self.assertNotIn("mutation_error", outcome)
+        self.assertNotIn("revoke_error", outcome)
+        self.assertTrue(outcome["revoked"])
+        self.assertEqual(
+            outcome["mutation"].snapshot,
+            MapPosition(7, Position(1, 0), 2),
+        )
+        self.assertEqual(
+            self.service.positions.verify_integrity(),
+            {"snapshots": 1, "mutations": 2},
+        )
+        with self.assertRaises(SessionError):
+            self.service.get_position(self.owner_token, 101)
+
+
 if __name__ == "__main__":
     unittest.main()
