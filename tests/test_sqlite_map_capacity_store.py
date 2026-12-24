@@ -346,5 +346,25 @@ class SqliteMapCapacityStoreTests(unittest.TestCase):
         )
 
 
+    def test_verify_integrity_rejects_active_transaction_without_ending_it(self):
+        self.capacity.configure_map(7, 1)
+        self.db.execute("BEGIN")
+        self.db.execute(
+            "INSERT INTO map_capacity_limits(map_id, capacity) VALUES (?, ?) "
+            "ON CONFLICT(map_id) DO UPDATE SET capacity=excluded.capacity",
+            (8, 2),
+        )
+
+        with self.assertRaisesRegex(ValueError, "connection must not have an active transaction"):
+            self.capacity.verify_integrity()
+
+        # The audit must not commit or roll back work owned by its caller.
+        self.assertTrue(self.db.in_transaction)
+        self.assertEqual(self.capacity.capacity(8), 2)
+        self.db.rollback()
+        self.assertFalse(self.db.in_transaction)
+        self.assertIsNone(self.capacity.capacity(8))
+
+
 if __name__ == "__main__":
     unittest.main()
