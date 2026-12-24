@@ -366,5 +366,35 @@ class SqliteMapCapacityStoreTests(unittest.TestCase):
         self.assertIsNone(self.capacity.capacity(8))
 
 
+    def test_snapshot_returns_capacity_and_members_from_one_read(self):
+        self.assertIsNone(self.capacity.snapshot(99))
+
+        self.capacity.configure_map(7, 2)
+        self.assertEqual(
+            self.capacity.snapshot(7),
+            {"capacity": 2, "members": frozenset()},
+        )
+
+        self.positions.enter("alpha", "alpha-enter", 0, 7, 1, 2)
+        self.capacity.reconcile("alpha", 7)
+        self.positions.enter("bravo", "bravo-enter", 0, 7, 3, 4)
+        self.capacity.reconcile("bravo", 7)
+        self.assertEqual(
+            self.capacity.snapshot(7),
+            {"capacity": 2, "members": frozenset({"alpha", "bravo"})},
+        )
+
+    def test_snapshot_does_not_end_caller_transaction(self):
+        self.capacity.configure_map(7, 1)
+        self.db.execute("BEGIN")
+        self.assertEqual(
+            self.capacity.snapshot(7),
+            {"capacity": 1, "members": frozenset()},
+        )
+        self.assertTrue(self.db.in_transaction)
+        self.db.rollback()
+        self.assertFalse(self.db.in_transaction)
+
+
 if __name__ == "__main__":
     unittest.main()
