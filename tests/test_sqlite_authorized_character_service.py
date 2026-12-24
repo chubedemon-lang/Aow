@@ -461,14 +461,16 @@ class SqliteAuthorizedCharacterServiceTests(unittest.TestCase):
             self.owner_token, "Alice"
         )
         reader_db = sqlite3.connect(
-            self.path, timeout=10, isolation_level=None
+            self.path, timeout=10, isolation_level=None,
+            check_same_thread=False,
         )
         self.addCleanup(reader_db.close)
         reader_service = SqliteAuthorizedCharacterService(
             reader_db, ttl_seconds=30, clock=lambda: self.now[0]
         )
         revoker_db = sqlite3.connect(
-            self.path, timeout=10, isolation_level=None
+            self.path, timeout=10, isolation_level=None,
+            check_same_thread=False,
         )
         self.addCleanup(revoker_db.close)
         revoker_store = SqliteSessionStore(
