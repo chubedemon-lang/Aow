@@ -455,6 +455,84 @@ class SqliteAuthorizedCharacterServiceTests(unittest.TestCase):
             0,
         )
 
+    def test_bootstrap_read_serializes_with_account_revocation_across_connections(self):
+        created = self.service.create_with_initial_state(
+            self.owner_token, "Alice"
+        )
+        reader_db = sqlite3.connect(
+            self.path, timeout=10, isolation_level=None
+        )
+        self.addCleanup(reader_db.close)
+        reader_service = SqliteAuthorizedCharacterService(
+            reader_db, ttl_seconds=30, clock=lambda: self.now[0]
+        )
+        revoker_db = sqlite3.connect(
+            self.path, timeout=10, isolation_level=None
+        )
+        self.addCleanup(revoker_db.close)
+        revoker_store = SqliteSessionStore(
+            revoker_db, ttl_seconds=30, clock=lambda: self.now[0]
+        )
+
+        transaction_started = threading.Event()
+        release_reader = threading.Event()
+        revocation_finished = threading.Event()
+        snapshots = []
+        errors = []
+        revoked_counts = []
+
+        def trace(statement):
+            if statement.strip().upper() == "BEGIN IMMEDIATE":
+                transaction_started.set()
+                if not release_reader.wait(timeout=10):
+                    raise RuntimeError("test did not release bootstrap reader")
+
+        reader_db.set_trace_callback(trace)
+
+        def read_bootstrap():
+            try:
+                snapshots.append(reader_service.get_with_initial_state(
+                    self.owner_token, created.character.character_id
+                ))
+            except BaseException as exc:
+                errors.append(exc)
+
+        def revoke_account():
+            try:
+                revoked_counts.append(
+                    revoker_store.revoke_all_for_account(1)
+                )
+            except BaseException as exc:
+                errors.append(exc)
+            finally:
+                revocation_finished.set()
+
+        reader_thread = threading.Thread(target=read_bootstrap)
+        revoker_thread = threading.Thread(target=revoke_account)
+        reader_thread.start()
+        try:
+            self.assertTrue(transaction_started.wait(timeout=5))
+            revoker_thread.start()
+            self.assertFalse(
+                revocation_finished.wait(timeout=0.05),
+                "account revocation must wait for the protected bootstrap read",
+            )
+        finally:
+            release_reader.set()
+            reader_thread.join(timeout=10)
+            if revoker_thread.ident is not None:
+                revoker_thread.join(timeout=10)
+
+        self.assertFalse(reader_thread.is_alive())
+        self.assertFalse(revoker_thread.is_alive())
+        self.assertEqual(errors, [])
+        self.assertEqual(len(snapshots), 1)
+        self.assertEqual(snapshots[0].character, created.character)
+        self.assertEqual(revoked_counts, [1])
+        self.assertFalse(reader_db.in_transaction)
+        with self.assertRaises(SessionError):
+            revoker_store.resolve(self.owner_token)
+
     def test_concurrent_creation_across_connections_has_one_winner(self):
         worker_count = 6
         barrier = threading.Barrier(worker_count)
