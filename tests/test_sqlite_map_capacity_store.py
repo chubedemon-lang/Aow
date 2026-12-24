@@ -395,6 +395,22 @@ class SqliteMapCapacityStoreTests(unittest.TestCase):
         self.db.rollback()
         self.assertFalse(self.db.in_transaction)
 
+    def test_snapshot_rejects_membership_above_configured_capacity(self):
+        self.capacity.configure_map(7, 2)
+        for character_id in ("alpha", "bravo"):
+            self.positions.enter(
+                character_id, character_id + "-enter", 0, 7, 1, 2
+            )
+            self.capacity.reconcile(character_id, 7)
+        self.db.execute(
+            "UPDATE map_capacity_limits SET capacity=? WHERE map_id=?", (1, 7)
+        )
+
+        with self.assertRaisesRegex(
+            MapCapacityStoreError, "capacity is below current membership"
+        ):
+            self.capacity.snapshot(7)
+
     def test_snapshot_rejects_membership_left_on_a_different_map(self):
         self.capacity.configure_map(7, 1)
         self.positions.enter("alpha", "alpha-enter", 0, 7, 1, 2)
