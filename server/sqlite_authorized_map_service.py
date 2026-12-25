@@ -126,6 +126,35 @@ class SqliteAuthorizedMapService:
             self._reconcile_capacity(owned_id)
             return result
 
+    def get_current_occupancy_snapshot(
+        self, token: str, character_id: int
+    ) -> AuthorizedMapOccupancySnapshot | None:
+        """Read occupancy for the character's current map without a map ID.
+
+        Position, session ownership and capacity membership are resolved in
+        the same authorization transaction. An unplaced character or a map
+        without configured capacity has no occupancy summary.
+        """
+        with authorized_character_transaction(
+            self.db, self.authorizer, token, character_id
+        ) as owned_id:
+            position = self.positions.get(owned_id)
+            if position.map_id is None:
+                return None
+            snapshot = self.capacities.snapshot(position.map_id)
+            if snapshot is None:
+                return None
+            members = snapshot["members"]
+            if owned_id not in members:
+                raise MapCapacityStoreError(
+                    "current character is missing from map capacity membership"
+                )
+            return AuthorizedMapOccupancySnapshot(
+                map_id=position.map_id,
+                capacity=snapshot["capacity"],
+                occupancy=len(members),
+            )
+
     def get_occupancy_snapshot(
         self, token: str, character_id: int, map_id: int
     ) -> AuthorizedMapOccupancySnapshot | None:
