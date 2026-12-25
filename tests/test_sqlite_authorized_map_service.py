@@ -11,7 +11,10 @@ from server.sqlite_authorized_map_service import (
     AuthorizedMapOccupancySnapshot,
     SqliteAuthorizedMapService,
 )
-from server.sqlite_map_position_store import MapPositionAlreadyExists
+from server.sqlite_map_position_store import (
+    MapPositionAlreadyExists,
+    MapPositionOperationConflict,
+)
 from server.sqlite_map_capacity_store import (
     MapCapacityExceeded,
     MapCapacityStoreError,
@@ -475,6 +478,74 @@ class SqliteAuthorizedMapServiceTests(unittest.TestCase):
                 self.service.get_occupancy_snapshot(
                     self.owner_token, 101, map_id
                 )
+        self.assertFalse(self.db.in_transaction)
+
+
+    def test_validated_move_retry_replays_original_receipt_without_mutating_current_position(self):
+        self.service.create_position(self.owner_token, 101)
+        self.service.enter(
+            self.owner_token, 101, "validated-retry-enter", 0, 7, 0, 0
+        )
+        first = self.service.move_validated(
+            self.owner_token, 101, "validated-retry", 1, 7, 3, 4,
+            max_speed=5, elapsed_seconds=1.0,
+        )
+        later = self.service.move(
+            self.owner_token, 101, "validated-later", 2, 7, 8, 9
+        )
+
+        replay = self.service.move_validated(
+            self.owner_token, 101, "validated-retry", 1, 7, 3, 4,
+            max_speed=5, elapsed_seconds=1.0,
+        )
+        self.assertFalse(first.replayed)
+        self.assertFalse(later.replayed)
+        self.assertTrue(replay.replayed)
+        self.assertEqual(replay.snapshot, first.snapshot)
+        self.assertEqual(
+            self.service.get_position(self.owner_token, 101),
+            later.snapshot,
+        )
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM map_position_mutations "
+                "WHERE request_id='validated-retry'"
+            ).fetchone()[0],
+            1,
+        )
+        self.assertFalse(self.db.in_transaction)
+
+        with self.assertRaises(MapPositionOperationConflict):
+            self.service.move_validated(
+                self.owner_token, 101, "validated-retry", 1, 7, 4, 4,
+                max_speed=5, elapsed_seconds=1.0,
+            )
+        self.assertEqual(
+            self.service.get_position(self.owner_token, 101),
+            later.snapshot,
+        )
+        self.assertFalse(self.db.in_transaction)
+
+    def test_rejected_validated_move_does_not_consume_request_id(self):
+        self.service.create_position(self.owner_token, 101)
+        self.service.enter(
+            self.owner_token, 101, "validated-reuse-enter", 0, 7, 0, 0
+        )
+        with self.assertRaises(ValueError):
+            self.service.move_validated(
+                self.owner_token, 101, "validated-reuse", 1, 7, 100, 0,
+                max_speed=5, elapsed_seconds=1.0,
+            )
+
+        self.assertFalse(self.db.in_transaction)
+        accepted = self.service.move_validated(
+            self.owner_token, 101, "validated-reuse", 1, 7, 3, 4,
+            max_speed=5, elapsed_seconds=1.0,
+        )
+        self.assertFalse(accepted.replayed)
+        self.assertEqual(
+            accepted.snapshot, MapPosition(7, Position(3, 4), 2)
+        )
         self.assertFalse(self.db.in_transaction)
 
 
