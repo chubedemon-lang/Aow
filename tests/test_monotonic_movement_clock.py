@@ -1,0 +1,65 @@
+"""Tests for trusted monotonic movement timing; no client clock is involved."""
+import unittest
+
+from server.monotonic_movement_clock import (
+    MonotonicMovementClock,
+    MovementClockError,
+)
+
+
+class MonotonicMovementClockTests(unittest.TestCase):
+    def test_first_sample_establishes_baseline_then_returns_elapsed(self):
+        values = iter((100.0, 101.25, 103.0))
+        clock = MonotonicMovementClock(clock=lambda: next(values))
+        self.assertIsNone(clock.sample("character:101"))
+        self.assertEqual(clock.sample("character:101"), 1.25)
+        self.assertEqual(clock.sample("character:101"), 1.75)
+
+    def test_entity_baselines_are_independent(self):
+        values = iter((10.0, 20.0, 11.0, 22.0))
+        clock = MonotonicMovementClock(clock=lambda: next(values))
+        self.assertIsNone(clock.sample("a"))
+        self.assertIsNone(clock.sample("b"))
+        self.assertEqual(clock.sample("a"), 1.0)
+        self.assertEqual(clock.sample("b"), 2.0)
+
+    def test_backwards_clock_does_not_replace_previous_baseline(self):
+        values = iter((5.0, 4.0, 6.5))
+        clock = MonotonicMovementClock(clock=lambda: next(values))
+        self.assertIsNone(clock.sample("a"))
+        with self.assertRaises(MovementClockError):
+            clock.sample("a")
+        self.assertEqual(clock.sample("a"), 1.5)
+
+    def test_invalid_clock_samples_do_not_replace_previous_baseline(self):
+        for invalid in (True, float("nan"), float("inf"), "12"):
+            with self.subTest(invalid=invalid):
+                values = iter((10.0, invalid, 12.0))
+                clock = MonotonicMovementClock(clock=lambda: next(values))
+                self.assertIsNone(clock.sample("a"))
+                with self.assertRaises(MovementClockError):
+                    clock.sample("a")
+                self.assertEqual(clock.sample("a"), 2.0)
+
+    def test_forget_clears_baseline_and_is_idempotent(self):
+        values = iter((1.0, 2.0, 9.0, 10.0))
+        clock = MonotonicMovementClock(clock=lambda: next(values))
+        self.assertIsNone(clock.sample("a"))
+        self.assertEqual(clock.sample("a"), 1.0)
+        self.assertTrue(clock.forget("a"))
+        self.assertFalse(clock.forget("a"))
+        self.assertIsNone(clock.sample("a"))
+
+    def test_invalid_keys_are_rejected_without_reading_clock(self):
+        def unexpected_clock():
+            self.fail("clock must not be read for an invalid key")
+        clock = MonotonicMovementClock(clock=unexpected_clock)
+        for key in ("", 1, None, "x" * 257):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                clock.sample(key)
+        with self.assertRaises(ValueError):
+            clock.forget("")
+
+
+if __name__ == "__main__":
+    unittest.main()
