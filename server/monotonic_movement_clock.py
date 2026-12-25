@@ -41,6 +41,12 @@ class MonotonicMovementClock:
             raise ValueError("movement clock key must be a non-empty string of at most 256 characters")
         return key
 
+    @property
+    def active_count(self):
+        """Return the number of retained entity baselines without exposing keys."""
+        with self._lock:
+            return len(self._last)
+
     def sample(self, key):
         """Return elapsed server seconds, or None when establishing a baseline."""
         key = self._key(key)
@@ -74,3 +80,15 @@ class MonotonicMovementClock:
         key = self._key(key)
         with self._lock:
             return self._last.pop(key, None) is not None
+
+    def clear(self):
+        """Drop every retained baseline during controlled server shutdown.
+
+        Returns the number of entries removed. Sampling can begin again after
+        this operation; callers must establish fresh baselines before applying
+        elapsed-time movement validation.
+        """
+        with self._lock:
+            removed = len(self._last)
+            self._last.clear()
+            return removed
