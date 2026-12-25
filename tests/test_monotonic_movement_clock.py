@@ -83,6 +83,28 @@ class MonotonicMovementClockTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 MonotonicMovementClock(max_entities=value)
 
+    def test_clear_releases_all_capacity_and_returns_removed_count(self):
+        values = iter((1.0, 2.0, 3.0))
+        clock = MonotonicMovementClock(clock=lambda: next(values), max_entities=2)
+        self.assertIsNone(clock.sample("a"))
+        self.assertIsNone(clock.sample("b"))
+        self.assertEqual(clock.active_count, 2)
+
+        self.assertEqual(clock.clear(), 2)
+        self.assertEqual(clock.active_count, 0)
+        self.assertEqual(clock.clear(), 0)
+
+        # Shutdown cleanup permits a fresh lifecycle with fresh baselines.
+        self.assertIsNone(clock.sample("c"))
+        self.assertEqual(clock.active_count, 1)
+
+    def test_active_count_does_not_expose_or_mutate_entity_keys(self):
+        clock = MonotonicMovementClock(clock=lambda: 1.0)
+        self.assertEqual(clock.active_count, 0)
+        clock.sample("private-entity-key")
+        self.assertEqual(clock.active_count, 1)
+        self.assertEqual(clock.active_count, 1)
+
 
 if __name__ == "__main__":
     unittest.main()
