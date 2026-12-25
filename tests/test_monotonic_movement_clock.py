@@ -5,6 +5,7 @@ import unittest
 from server.monotonic_movement_clock import (
     MonotonicMovementClock,
     MovementClockCapacityError,
+    MovementClockClosedError,
     MovementClockError,
 )
 
@@ -143,6 +144,80 @@ class MonotonicMovementClockTests(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertEqual(results, [None, 1])
         self.assertEqual(clock.active_count, 0)
+
+    def test_close_is_terminal_clears_baselines_and_is_idempotent(self):
+        values = iter((1.0, 2.0))
+        clock = MonotonicMovementClock(clock=lambda: next(values), max_entities=2)
+        self.assertIsNone(clock.sample("a"))
+        self.assertIsNone(clock.sample("b"))
+
+        self.assertFalse(clock.closed)
+        self.assertEqual(clock.close(), 2)
+        self.assertTrue(clock.closed)
+        self.assertEqual(clock.active_count, 0)
+        self.assertEqual(clock.close(), 0)
+
+    def test_closed_clock_rejects_sample_before_reading_clock(self):
+        reads = []
+        def clock_source():
+            reads.append(True)
+            return 1.0
+
+        clock = MonotonicMovementClock(clock=clock_source)
+        self.assertIsNone(clock.sample("a"))
+        self.assertEqual(len(reads), 1)
+        self.assertEqual(clock.close(), 1)
+
+        with self.assertRaises(MovementClockClosedError):
+            clock.sample("a")
+        with self.assertRaises(MovementClockClosedError):
+            clock.sample("new")
+        self.assertEqual(len(reads), 1)
+        self.assertEqual(clock.active_count, 0)
+
+    def test_close_waits_for_inflight_sample_and_prevents_resurrection(self):
+        entered_clock = threading.Event()
+        release_clock = threading.Event()
+        results = []
+        errors = []
+
+        def blocking_clock():
+            entered_clock.set()
+            if not release_clock.wait(2.0):
+                raise RuntimeError("test clock release timed out")
+            return 1.0
+
+        clock = MonotonicMovementClock(clock=blocking_clock)
+
+        def sample():
+            try:
+                results.append(clock.sample("a"))
+            except BaseException as exc:
+                errors.append(exc)
+
+        def close():
+            try:
+                results.append(clock.close())
+            except BaseException as exc:
+                errors.append(exc)
+
+        sampler = threading.Thread(target=sample)
+        sampler.start()
+        self.assertTrue(entered_clock.wait(1.0))
+        closer = threading.Thread(target=close)
+        closer.start()
+        release_clock.set()
+        sampler.join(2.0)
+        closer.join(2.0)
+
+        self.assertFalse(sampler.is_alive())
+        self.assertFalse(closer.is_alive())
+        self.assertEqual(errors, [])
+        self.assertEqual(results, [None, 1])
+        self.assertTrue(clock.closed)
+        self.assertEqual(clock.active_count, 0)
+        with self.assertRaises(MovementClockClosedError):
+            clock.sample("a")
 
     def test_active_count_does_not_expose_or_mutate_entity_keys(self):
         clock = MonotonicMovementClock(clock=lambda: 1.0)

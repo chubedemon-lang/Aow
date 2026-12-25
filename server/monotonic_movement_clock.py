@@ -16,6 +16,10 @@ class MovementClockCapacityError(MovementClockError):
     """Raised when a new entity would exceed the configured baseline limit."""
 
 
+class MovementClockClosedError(MovementClockError):
+    """Raised when sampling is attempted after terminal shutdown."""
+
+
 class MonotonicMovementClock:
     """Measure elapsed server time between samples for independent entities.
 
@@ -33,6 +37,7 @@ class MonotonicMovementClock:
         self._clock = time.monotonic if clock is None else clock
         self._max_entities = max_entities
         self._last = {}
+        self._closed = False
         self._lock = threading.Lock()
 
     @staticmethod
@@ -47,10 +52,18 @@ class MonotonicMovementClock:
         with self._lock:
             return len(self._last)
 
+    @property
+    def closed(self):
+        """Return whether terminal shutdown has begun."""
+        with self._lock:
+            return self._closed
+
     def sample(self, key):
         """Return elapsed server seconds, or None when establishing a baseline."""
         key = self._key(key)
         with self._lock:
+            if self._closed:
+                raise MovementClockClosedError("movement clock is closed")
             previous = self._last.get(key)
             if previous is None and len(self._last) >= self._max_entities:
                 raise MovementClockCapacityError("movement clock entity capacity reached")
@@ -89,6 +102,19 @@ class MonotonicMovementClock:
         elapsed-time movement validation.
         """
         with self._lock:
+            removed = len(self._last)
+            self._last.clear()
+            return removed
+
+    def close(self):
+        """Permanently stop sampling and release all retained baselines.
+
+        Unlike clear(), close() is terminal: later samples fail before the
+        injected clock is called. The lock serializes shutdown with in-flight
+        samples, so no baseline can be added after close() returns.
+        """
+        with self._lock:
+            self._closed = True
             removed = len(self._last)
             self._last.clear()
             return removed
