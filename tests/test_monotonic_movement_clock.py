@@ -3,6 +3,7 @@ import unittest
 
 from server.monotonic_movement_clock import (
     MonotonicMovementClock,
+    MovementClockCapacityError,
     MovementClockError,
 )
 
@@ -59,6 +60,29 @@ class MonotonicMovementClockTests(unittest.TestCase):
                 clock.sample(key)
         with self.assertRaises(ValueError):
             clock.forget("")
+
+    def test_capacity_rejects_new_entities_before_reading_clock(self):
+        values = iter((1.0, 2.0, 3.0))
+        clock = MonotonicMovementClock(clock=lambda: next(values), max_entities=2)
+        self.assertIsNone(clock.sample("a"))
+        self.assertIsNone(clock.sample("b"))
+        with self.assertRaises(MovementClockCapacityError):
+            clock.sample("c")
+        # The rejected "c" sample must not consume 3.0; "a" therefore sees
+        # the next clock value and measures two seconds from its own baseline.
+        self.assertEqual(clock.sample("a"), 2.0)
+
+    def test_forget_releases_capacity_for_another_entity(self):
+        values = iter((1.0, 2.0, 3.0))
+        clock = MonotonicMovementClock(clock=lambda: next(values), max_entities=1)
+        self.assertIsNone(clock.sample("a"))
+        self.assertTrue(clock.forget("a"))
+        self.assertIsNone(clock.sample("b"))
+
+    def test_capacity_configuration_is_strictly_bounded(self):
+        for value in (True, 0, -1, 1.5, 1_000_001):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                MonotonicMovementClock(max_entities=value)
 
 
 if __name__ == "__main__":
