@@ -1,4 +1,4 @@
-""""Regression tests for SyntheticTcpServer context-manager cleanup."""
+"""Regression tests for SyntheticTcpServer context-manager cleanup."""
 
 import socket
 import threading
@@ -82,7 +82,7 @@ class SyntheticTcpServerContextManagerTests(unittest.TestCase):
             client = socket.create_connection(server.address, timeout=2.0)
             client.settimeout(2.0)
             self.assertTrue(_wait_until(lambda: server.active_connections == 1))
-            client.sendall(b"\\x01x")
+            client.sendall(b"\x01x")
             self.assertTrue(entered.wait(2.0))
 
             self.assertFalse(server.close(timeout_seconds=0.05))
