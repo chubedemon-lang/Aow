@@ -99,6 +99,43 @@ class SyntheticTcpServerContextManagerTests(unittest.TestCase):
                 client.close()
             server.close(timeout_seconds=2.0)
 
+    def test_close_reports_blocked_reader_factory_and_releases_pending_client(self):
+        factory_entered = threading.Event()
+        factory_release = threading.Event()
+
+        def blocked_factory():
+            factory_entered.set()
+            factory_release.wait()
+            return _reader()
+
+        server = SyntheticTcpServer(
+            blocked_factory,
+            lambda frame: frame,
+            io_timeout_seconds=1.0,
+            frame_timeout_seconds=1.0,
+        )
+        client = None
+        try:
+            server.start()
+            client = socket.create_connection(server.address, timeout=2.0)
+            client.settimeout(2.0)
+            self.assertTrue(factory_entered.wait(2.0))
+
+            # The accepted socket is pending setup, not yet an active channel.
+            self.assertEqual(server.active_connections, 0)
+            self.assertFalse(server.close(timeout_seconds=0.05))
+            self.assertTrue(server.closed)
+            self.assertEqual(client.recv(1), b"")
+
+            factory_release.set()
+            self.assertTrue(server.close(timeout_seconds=2.0))
+            self.assertEqual(server.active_connections, 0)
+        finally:
+            factory_release.set()
+            if client is not None:
+                client.close()
+            server.close(timeout_seconds=2.0)
+
 
 if __name__ == "__main__":
     unittest.main()
