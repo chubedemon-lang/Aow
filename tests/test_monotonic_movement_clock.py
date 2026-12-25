@@ -1,4 +1,5 @@
 """Tests for trusted monotonic movement timing; no client clock is involved."""
+import threading
 import unittest
 
 from server.monotonic_movement_clock import (
@@ -97,6 +98,51 @@ class MonotonicMovementClockTests(unittest.TestCase):
         # Shutdown cleanup permits a fresh lifecycle with fresh baselines.
         self.assertIsNone(clock.sample("c"))
         self.assertEqual(clock.active_count, 1)
+
+    def test_clear_waits_for_inflight_sample_and_removes_its_baseline(self):
+        entered_clock = threading.Event()
+        release_clock = threading.Event()
+        clear_started = threading.Event()
+        results = []
+        errors = []
+
+        def blocking_clock():
+            entered_clock.set()
+            if not release_clock.wait(2.0):
+                raise RuntimeError("test clock release timed out")
+            return 1.0
+
+        clock = MonotonicMovementClock(clock=blocking_clock)
+
+        def sample():
+            try:
+                results.append(clock.sample("a"))
+            except BaseException as exc:
+                errors.append(exc)
+
+        def clear():
+            clear_started.set()
+            try:
+                results.append(clock.clear())
+            except BaseException as exc:
+                errors.append(exc)
+
+        sampler = threading.Thread(target=sample)
+        sampler.start()
+        self.assertTrue(entered_clock.wait(1.0))
+
+        clearer = threading.Thread(target=clear)
+        clearer.start()
+        self.assertTrue(clear_started.wait(1.0))
+        release_clock.set()
+
+        sampler.join(2.0)
+        clearer.join(2.0)
+        self.assertFalse(sampler.is_alive())
+        self.assertFalse(clearer.is_alive())
+        self.assertEqual(errors, [])
+        self.assertEqual(results, [None, 1])
+        self.assertEqual(clock.active_count, 0)
 
     def test_active_count_does_not_expose_or_mutate_entity_keys(self):
         clock = MonotonicMovementClock(clock=lambda: 1.0)
