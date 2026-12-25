@@ -12,18 +12,26 @@ class MovementClockError(ValueError):
     """Raised when a trusted monotonic clock sample is invalid."""
 
 
+class MovementClockCapacityError(MovementClockError):
+    """Raised when a new entity would exceed the configured baseline limit."""
+
+
 class MonotonicMovementClock:
     """Measure elapsed server time between samples for independent entities.
 
     The first sample for a key establishes a baseline and returns None. Later
     samples return a strictly positive elapsed duration. A backwards or invalid
-    clock sample does not replace the previous baseline.
+    clock sample does not replace the previous baseline. The number of retained
+    entity baselines is bounded; callers must forget keys at lifecycle teardown.
     """
 
-    def __init__(self, clock=None):
+    def __init__(self, clock=None, *, max_entities=100_000):
         if clock is not None and not callable(clock):
             raise TypeError("clock must be callable")
+        if type(max_entities) is not int or not 1 <= max_entities <= 1_000_000:
+            raise ValueError("max_entities must be an integer from 1 to 1000000")
         self._clock = time.monotonic if clock is None else clock
+        self._max_entities = max_entities
         self._last = {}
         self._lock = threading.Lock()
 
@@ -37,6 +45,10 @@ class MonotonicMovementClock:
         """Return elapsed server seconds, or None when establishing a baseline."""
         key = self._key(key)
         with self._lock:
+            previous = self._last.get(key)
+            if previous is None and len(self._last) >= self._max_entities:
+                raise MovementClockCapacityError("movement clock entity capacity reached")
+
             raw = self._clock()
             if type(raw) not in (int, float):
                 raise MovementClockError("monotonic clock must return a built-in number")
@@ -47,7 +59,6 @@ class MonotonicMovementClock:
             if not math.isfinite(now):
                 raise MovementClockError("monotonic clock sample must be finite")
 
-            previous = self._last.get(key)
             if previous is None:
                 self._last[key] = now
                 return None
