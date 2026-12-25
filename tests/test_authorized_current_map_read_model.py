@@ -3,6 +3,7 @@ import sqlite3
 import unittest
 
 from server.sessions import SessionError
+from server.sqlite_map_capacity_store import MapCapacityStoreError
 from server.sqlite_authorized_map_service import (
     AuthorizedCurrentMapSnapshot,
     AuthorizedMapOccupancySnapshot,
@@ -65,6 +66,22 @@ class AuthorizedCurrentMapReadModelTests(unittest.TestCase):
         self.service.create_position(self.owner, 101)
         with self.assertRaises(SessionError):
             self.service.get_current_map_snapshot(self.other, 101)
+        self.assertFalse(self.db.in_transaction)
+
+    def test_stale_membership_for_another_map_fails_closed(self):
+        self.service.configure_map_capacity(7, 3)
+        self.service.create_position(self.owner, 101)
+        self.service.enter(self.owner, 101, "read-model-stale", 0, 7, 4, -2)
+
+        # Simulate a corrupted projection that still lists this character,
+        # but under a map different from the authoritative position snapshot.
+        self.db.execute(
+            "UPDATE map_capacity_members SET map_id=? WHERE character_id=?",
+            (8, "101"),
+        )
+
+        with self.assertRaises(MapCapacityStoreError):
+            self.service.get_current_map_snapshot(self.owner, 101)
         self.assertFalse(self.db.in_transaction)
 
 
