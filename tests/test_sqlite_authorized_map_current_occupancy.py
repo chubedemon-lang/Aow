@@ -60,5 +60,31 @@ class CurrentMapOccupancyTests(unittest.TestCase):
         self.assertFalse(self.db.in_transaction)
 
 
+    def test_current_occupancy_follows_leave_and_reentry_to_another_map(self):
+        self.service.configure_map_capacity(7, 2)
+        self.service.configure_map_capacity(8, 4)
+        self.service.create_position(self.owner_token, 11)
+        self.service.enter(self.owner_token, 11, "transition-enter-a", 0, 7, 1, 2)
+
+        left = self.service.leave(
+            self.owner_token, 11, "transition-leave-a", 1, 7
+        )
+        self.assertEqual(left.snapshot.map_id, None)
+        self.assertIsNone(
+            self.service.get_current_occupancy_snapshot(self.owner_token, 11)
+        )
+
+        self.service.enter(
+            self.owner_token, 11, "transition-enter-b", 2, 8, 5, 6
+        )
+        result = self.service.get_current_occupancy_snapshot(
+            self.owner_token, 11
+        )
+        self.assertEqual(result, AuthorizedMapOccupancySnapshot(8, 4, 1))
+        self.assertEqual(self.service.capacities.members(7), frozenset())
+        self.assertEqual(self.service.capacities.members(8), frozenset({"11"}))
+        self.assertFalse(self.db.in_transaction)
+
+
 if __name__ == "__main__":
     unittest.main()
