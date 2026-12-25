@@ -37,6 +37,14 @@ class AuthorizedMapOccupancySnapshot:
     occupancy: int
 
 
+@dataclass(frozen=True)
+class AuthorizedCurrentMapSnapshot:
+    """Atomic synthetic position plus optional occupancy read model."""
+
+    position: MapPosition
+    occupancy: AuthorizedMapOccupancySnapshot | None
+
+
 class SqliteAuthorizedMapService:
     """Authorize map operations and keep optional durable capacity projections."""
 
@@ -188,3 +196,35 @@ class SqliteAuthorizedMapService:
                 capacity=snapshot["capacity"],
                 occupancy=len(members),
             )
+
+    def get_current_map_snapshot(
+        self, token: str, character_id: int
+    ) -> AuthorizedCurrentMapSnapshot:
+        """Read position and optional occupancy under one authorization lock.
+
+        Consumers that need coordinates and occupancy together must use this
+        method rather than composing separate reads that could observe two
+        different map revisions. This remains a synthetic local read model.
+        """
+        with authorized_character_transaction(
+            self.db, self.authorizer, token, character_id
+        ) as owned_id:
+            position = self.positions.get(owned_id)
+            occupancy = None
+            if position.map_id is not None:
+                snapshot = self.capacities.snapshot(position.map_id)
+                if snapshot is not None:
+                    members = snapshot["members"]
+                    if owned_id not in members:
+                        raise MapCapacityStoreError(
+                            "current character is missing from map capacity membership"
+                        )
+                    occupancy = AuthorizedMapOccupancySnapshot(
+                        map_id=position.map_id,
+                        capacity=snapshot["capacity"],
+                        occupancy=len(members),
+                    )
+            return AuthorizedCurrentMapSnapshot(
+                position=position, occupancy=occupancy
+            )
+
