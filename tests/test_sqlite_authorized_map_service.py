@@ -7,9 +7,15 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 
 from server.sessions import SessionError
-from server.sqlite_authorized_map_service import SqliteAuthorizedMapService
+from server.sqlite_authorized_map_service import (
+    AuthorizedMapOccupancySnapshot,
+    SqliteAuthorizedMapService,
+)
 from server.sqlite_map_position_store import MapPositionAlreadyExists
-from server.sqlite_map_capacity_store import MapCapacityExceeded
+from server.sqlite_map_capacity_store import (
+    MapCapacityExceeded,
+    MapCapacityStoreError,
+)
 from server.synthetic_map_position import MapPosition, Position
 from server.sqlite_session_store import SqliteSessionStore
 
@@ -388,6 +394,55 @@ class SqliteAuthorizedMapServiceTests(unittest.TestCase):
             self.service.capacities.verify_integrity(),
             {"members": 1, "configured_maps": 1},
         )
+
+
+    def test_owner_reads_occupancy_without_exposing_member_identifiers(self):
+        self.service.configure_map_capacity(7, 2)
+        self.service.create_position(self.owner_token, 101)
+        self.service.create_position(self.other_token, 202)
+        self.service.enter(self.owner_token, 101, "occupancy-a", 0, 7, 1, 2)
+        self.service.enter(self.other_token, 202, "occupancy-b", 0, 7, 3, 4)
+
+        result = self.service.get_occupancy_snapshot(
+            self.owner_token, 101, 7
+        )
+        self.assertEqual(
+            result, AuthorizedMapOccupancySnapshot(7, 2, 2)
+        )
+        self.assertFalse(hasattr(result, "members"))
+        self.assertFalse(self.db.in_transaction)
+
+    def test_occupancy_snapshot_rejects_foreign_or_wrong_map_queries(self):
+        self.service.configure_map_capacity(7, 2)
+        self.service.create_position(self.owner_token, 101)
+        self.service.enter(self.owner_token, 101, "occupancy-owner", 0, 7, 1, 2)
+
+        with self.assertRaises(SessionError):
+            self.service.get_occupancy_snapshot(self.other_token, 101, 7)
+        with self.assertRaisesRegex(
+            MapCapacityStoreError, "not currently in the requested map"
+        ):
+            self.service.get_occupancy_snapshot(self.owner_token, 101, 8)
+        self.assertFalse(self.db.in_transaction)
+
+    def test_occupancy_snapshot_returns_none_for_unconfigured_current_map(self):
+        self.service.create_position(self.owner_token, 101)
+        self.service.enter(self.owner_token, 101, "occupancy-unconfigured", 0, 9, 1, 2)
+        self.assertIsNone(
+            self.service.get_occupancy_snapshot(self.owner_token, 101, 9)
+        )
+        self.assertFalse(self.db.in_transaction)
+
+    def test_occupancy_snapshot_rejects_invalid_map_ids_before_database_work(self):
+        self.service.create_position(self.owner_token, 101)
+        for map_id in (True, -1, 2**31, "7", None):
+            with self.subTest(map_id=map_id), self.assertRaisesRegex(
+                ValueError, "map id"
+            ):
+                self.service.get_occupancy_snapshot(
+                    self.owner_token, 101, map_id
+                )
+        self.assertFalse(self.db.in_transaction)
 
 
 if __name__ == "__main__":

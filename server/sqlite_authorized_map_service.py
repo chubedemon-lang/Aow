@@ -9,19 +9,32 @@ authentication. No HTTP route is registered here; ownership transfer is not
 supported.
 """
 import sqlite3
+from dataclasses import dataclass
 
 from server.sqlite_authorized_transaction import authorized_character_transaction
 from server.sqlite_character_authorizer import (
     SqliteCharacterAuthorizer,
     require_character_schema,
 )
-from server.sqlite_map_capacity_store import SqliteMapCapacityStore
+from server.sqlite_map_capacity_store import (
+    MapCapacityStoreError,
+    SqliteMapCapacityStore,
+)
 from server.sqlite_map_position_store import (
     MapPositionMutation,
     SqliteMapPositionStore,
 )
 from server.sqlite_session_store import SqliteSessionStore
 from server.synthetic_map_position import MapPosition
+
+
+@dataclass(frozen=True)
+class AuthorizedMapOccupancySnapshot:
+    """Private synthetic occupancy summary for an authorized map member."""
+
+    map_id: int
+    capacity: int
+    occupancy: int
 
 
 class SqliteAuthorizedMapService:
@@ -112,3 +125,37 @@ class SqliteAuthorizedMapService:
             )
             self._reconcile_capacity(owned_id)
             return result
+
+    def get_occupancy_snapshot(
+        self, token: str, character_id: int, map_id: int
+    ) -> AuthorizedMapOccupancySnapshot | None:
+        """Read an authorized character's current map occupancy summary.
+
+        The session check, current-position check and capacity projection read
+        share one write transaction. Unconfigured maps return None. A caller
+        cannot query another map or receive the member identifiers of other
+        players through this summary.
+        """
+        if type(map_id) is not int or not 0 <= map_id < 2**31:
+            raise ValueError("invalid map id")
+        with authorized_character_transaction(
+            self.db, self.authorizer, token, character_id
+        ) as owned_id:
+            position = self.positions.get(owned_id)
+            if position.map_id != map_id:
+                raise MapCapacityStoreError(
+                    "character is not currently in the requested map"
+                )
+            snapshot = self.capacities.snapshot(map_id)
+            if snapshot is None:
+                return None
+            members = snapshot["members"]
+            if owned_id not in members:
+                raise MapCapacityStoreError(
+                    "current character is missing from map capacity membership"
+                )
+            return AuthorizedMapOccupancySnapshot(
+                map_id=map_id,
+                capacity=snapshot["capacity"],
+                occupancy=len(members),
+            )
