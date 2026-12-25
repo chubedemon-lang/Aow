@@ -85,5 +85,19 @@ class AuthorizedCurrentMapReadModelTests(unittest.TestCase):
         self.assertFalse(self.db.in_transaction)
 
 
+    def test_missing_current_membership_fails_closed_and_releases_transaction(self):
+        self.service.configure_map_capacity(7, 3)
+        self.service.create_position(self.owner, 101)
+        self.service.enter(self.owner, 101, "read-model-corrupt", 0, 7, 4, -2)
+        self.db.execute(
+            "DELETE FROM map_capacity_members WHERE character_id=?",
+            ("101",),
+        )
+
+        with self.assertRaises(MapCapacityStoreError):
+            self.service.get_current_map_snapshot(self.owner, 101)
+        self.assertFalse(self.db.in_transaction)
+
+
 if __name__ == "__main__":
     unittest.main()
