@@ -71,6 +71,39 @@ class SqliteAuthorizedMapServiceTests(unittest.TestCase):
             left.snapshot,
         )
 
+    def test_authorized_validated_move_enforces_server_supplied_speed_policy(self):
+        self.service.create_position(self.owner_token, 101)
+        self.service.enter(
+            self.owner_token, 101, "validated-enter", 0, 7, 0, 0
+        )
+
+        with self.assertRaises(ValueError):
+            self.service.move_validated(
+                self.owner_token, 101, "too-fast", 1, 7, 100, 0,
+                max_speed=5, elapsed_seconds=1.0,
+            )
+
+        self.assertEqual(
+            self.service.get_position(self.owner_token, 101),
+            MapPosition(7, Position(0, 0), 1),
+        )
+        self.assertIsNone(self.db.execute(
+            "SELECT request_id FROM map_position_mutations WHERE request_id=?",
+            ("too-fast",),
+        ).fetchone())
+
+        moved = self.service.move_validated(
+            self.owner_token, 101, "within-speed", 1, 7, 3, 4,
+            max_speed=5, elapsed_seconds=1.0,
+        )
+        self.assertEqual(moved.snapshot, MapPosition(7, Position(3, 4), 2))
+
+        with self.assertRaises(SessionError):
+            self.service.move_validated(
+                self.other_token, 101, "foreign-validated", 2, 7, 4, 4,
+                max_speed=5, elapsed_seconds=1.0,
+            )
+        self.assertFalse(self.db.in_transaction)
     def test_other_account_cannot_read_or_mutate_owned_character(self):
         self.service.create_position(self.owner_token, 101)
         self.service.enter(self.owner_token, 101, "owner-enter", 0, 1, 0, 0)

@@ -122,6 +122,28 @@ class SqliteAuthorizedMapService:
             self._reconcile_capacity(owned_id)
             return result
 
+    def move_validated(
+        self, token: str, character_id: int, request_id: str,
+        expected_revision: int, map_id: int, x: int, y: int, *,
+        max_speed, elapsed_seconds, epsilon=1e-6,
+    ) -> MapPositionMutation:
+        """Apply caller-policy-limited synthetic movement under authorization.
+
+        elapsed_seconds must be measured by a trusted server-side monotonic
+        clock. Never pass a client timestamp or client-reported duration here.
+        Coordinate units and speed policy are synthetic configuration, not AOW
+        movement semantics. This facade exposes no network route.
+        """
+        with authorized_character_transaction(
+            self.db, self.authorizer, token, character_id
+        ) as owned_id:
+            result = self.positions.move_validated(
+                owned_id, request_id, expected_revision, map_id, x, y,
+                max_speed=max_speed, elapsed_seconds=elapsed_seconds,
+                epsilon=epsilon,
+            )
+            self._reconcile_capacity(owned_id)
+            return result
     def leave(self, token: str, character_id: int, request_id: str,
               expected_revision: int, map_id: int
               ) -> MapPositionMutation:
