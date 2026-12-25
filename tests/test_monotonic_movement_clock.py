@@ -68,7 +68,8 @@ class MonotonicMovementClockTests(unittest.TestCase):
         self.assertIsNone(clock.sample("b"))
         with self.assertRaises(MovementClockCapacityError):
             clock.sample("c")
-        self.assertEqual(clock.sample("a"), 1.0)
+        # A rejected new entity must not consume the third clock sample.
+        self.assertEqual(clock.sample("a"), 2.0)
 
     def test_forget_releases_capacity_for_another_entity(self):
         values = iter((1.0, 2.0, 3.0))
