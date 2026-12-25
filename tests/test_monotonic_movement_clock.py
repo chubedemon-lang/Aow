@@ -96,7 +96,7 @@ class MonotonicMovementClockTests(unittest.TestCase):
         self.assertEqual(clock.active_count, 0)
         self.assertEqual(clock.clear(), 0)
 
-        # Shutdown cleanup permits a fresh lifecycle with fresh baselines.
+        # Clear is reusable before terminal shutdown.
         self.assertIsNone(clock.sample("c"))
         self.assertEqual(clock.active_count, 1)
 
@@ -159,6 +159,7 @@ class MonotonicMovementClockTests(unittest.TestCase):
 
     def test_closed_clock_rejects_sample_before_reading_clock(self):
         reads = []
+
         def clock_source():
             reads.append(True)
             return 1.0
@@ -218,6 +219,25 @@ class MonotonicMovementClockTests(unittest.TestCase):
         self.assertEqual(clock.active_count, 0)
         with self.assertRaises(MovementClockClosedError):
             clock.sample("a")
+
+    def test_clear_and_forget_cannot_reopen_closed_clock(self):
+        reads = []
+
+        def clock_source():
+            reads.append(True)
+            return 1.0
+
+        clock = MonotonicMovementClock(clock=clock_source)
+        self.assertIsNone(clock.sample("a"))
+        self.assertEqual(clock.close(), 1)
+        self.assertEqual(clock.clear(), 0)
+        self.assertFalse(clock.forget("a"))
+        self.assertTrue(clock.closed)
+        self.assertEqual(clock.active_count, 0)
+        self.assertEqual(len(reads), 1)
+        with self.assertRaises(MovementClockClosedError):
+            clock.sample("a")
+        self.assertEqual(len(reads), 1)
 
     def test_active_count_does_not_expose_or_mutate_entity_keys(self):
         clock = MonotonicMovementClock(clock=lambda: 1.0)
