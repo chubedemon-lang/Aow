@@ -384,6 +384,28 @@ class SocketFrameChannelTests(unittest.TestCase):
             channel.close()
             peer.close()
 
+    def test_truncated_peer_eof_keeps_local_write_direction_open(self):
+        channel, peer, reader = make_channel()
+        try:
+            peer.sendall(b"\x03a")
+            peer.shutdown(socket.SHUT_WR)
+
+            with self.assertRaises(TruncatedFrame):
+                channel.receive_frame()
+
+            self.assertTrue(channel.read_eof)
+            self.assertFalse(channel.write_eof)
+            self.assertTrue(reader.closed)
+
+            # A truncated inbound frame is a read-side failure. The channel
+            # remains half-open so a caller may send a protocol-independent
+            # error/close response before closing the whole socket.
+            self.assertEqual(channel.send_bytes(b"notice"), 6)
+            self.assertEqual(recv_exact(peer, 6), b"notice")
+        finally:
+            channel.close()
+            peer.close()
+
     def test_send_bytes_uses_bounded_partial_write_helper(self):
         channel, peer, _reader = make_channel()
         try:
