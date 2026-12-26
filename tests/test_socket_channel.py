@@ -229,14 +229,14 @@ class SocketFrameChannelTests(unittest.TestCase):
     def test_frame_deadline_restarts_after_previous_frame_completes(self):
         channel, peer, reader = make_channel(timeout=1.0, frame_timeout=0.1)
         try:
-            reader.feed(b"\\x01A")
+            reader.feed(b"\x01A")
             with patch("server.socket_channel.time.monotonic", return_value=100.0):
                 self.assertEqual(channel.receive_frame(), b"\\x01A")
             self.assertIsNone(channel._pending_frame_deadline)
 
             # A new incomplete frame receives a fresh deadline rather than
             # inheriting the completed frame's elapsed budget.
-            reader.feed(b"\\x03b")
+            reader.feed(b"\x03b")
             with patch(
                 "server.socket_channel.time.monotonic",
                 side_effect=[200.0, 200.01],
