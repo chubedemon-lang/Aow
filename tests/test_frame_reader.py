@@ -21,23 +21,23 @@ def one_byte_synthetic_probe(prefix):
 class CallbackFrameReaderTests(unittest.TestCase):
     def test_fragmented_frame_waits_without_consuming(self):
         reader = CallbackFrameReader(one_byte_synthetic_probe)
-        reader.feed(b"\\x03a")
+        reader.feed(b"\x03a")
         self.assertIsNone(reader.read_frame())
         self.assertEqual(reader.available, 2)
         reader.feed(b"bc")
-        self.assertEqual(reader.read_frame(), b"\\x03abc")
+        self.assertEqual(reader.read_frame(), b"\x03abc")
         self.assertEqual(reader.available, 0)
 
     def test_coalesced_frames_are_returned_one_at_a_time(self):
         reader = CallbackFrameReader(one_byte_synthetic_probe)
-        reader.feed(b"\\x01A\\x02BC")
-        self.assertEqual(reader.read_frame(), b"\\x01A")
-        self.assertEqual(reader.read_frame(), b"\\x02BC")
+        reader.feed(b"\x01A\x02BC")
+        self.assertEqual(reader.read_frame(), b"\x01A")
+        self.assertEqual(reader.read_frame(), b"\x02BC")
         self.assertIsNone(reader.read_frame())
 
     def test_partial_body_at_eof_reports_expected_size_without_consuming(self):
         reader = CallbackFrameReader(one_byte_synthetic_probe)
-        reader.feed(b"\\x03a")
+        reader.feed(b"\x03a")
         reader.close()
         with self.assertRaises(TruncatedFrame) as caught:
             reader.read_frame()
@@ -51,7 +51,7 @@ class CallbackFrameReaderTests(unittest.TestCase):
             return int.from_bytes(prefix[:2], "big") + 2
 
         reader = CallbackFrameReader(two_byte_probe, max_probe_bytes=2)
-        reader.feed(b"\\x00")
+        reader.feed(b"\x00")
         self.assertIsNone(reader.read_frame())
         reader.close()
         with self.assertRaises(TruncatedFrame) as caught:
@@ -65,7 +65,7 @@ class CallbackFrameReaderTests(unittest.TestCase):
             max_frame_bytes=8,
             max_buffer_bytes=16,
         )
-        reader.feed(b"\\xff")
+        reader.feed(b"\xff")
         with self.assertRaises(FrameTooLarge) as caught:
             reader.read_frame()
         self.assertEqual((caught.exception.requested, caught.exception.limit), (256, 8))
@@ -113,13 +113,13 @@ class CallbackFrameReaderTests(unittest.TestCase):
             return prefix[0] + 1
 
         reader = CallbackFrameReader(reentrant_probe)
-        reader.feed(b"\\x01A")
+        reader.feed(b"\x01A")
 
         with self.assertRaises(FrameReaderReentrancyError):
             reader.read_frame()
 
         self.assertEqual(reader.available, 2)
-        self.assertEqual(reader.read_frame(), b"\\x01A")
+        self.assertEqual(reader.read_frame(), b"\x01A")
         self.assertEqual(reader.available, 0)
 
     def test_probe_cannot_feed_or_close_reader_and_guard_resets(self):
@@ -137,7 +137,7 @@ class CallbackFrameReaderTests(unittest.TestCase):
                     return prefix[0] + 1
 
                 reader = CallbackFrameReader(probe)
-                reader.feed(b"\\x01A")
+                reader.feed(b"\x01A")
 
                 with self.assertRaises(FrameReaderReentrancyError):
                     reader.read_frame()
@@ -145,7 +145,7 @@ class CallbackFrameReaderTests(unittest.TestCase):
                 self.assertEqual(reader.available, 2)
                 self.assertFalse(reader.closed)
                 state["mutate"] = False
-                self.assertEqual(reader.read_frame(), b"\\x01A")
+                self.assertEqual(reader.read_frame(), b"\x01A")
                 self.assertEqual(reader.available, 0)
 
     def test_invalid_limits_are_rejected(self):
@@ -164,8 +164,8 @@ class CallbackFrameReaderTests(unittest.TestCase):
 
     def test_complete_frame_is_drained_before_truncated_tail_is_reported(self):
         reader = CallbackFrameReader(one_byte_synthetic_probe)
-        complete = b"\\x01A"
-        truncated_tail = b"\\x03xy"
+        complete = b"\x01A"
+        truncated_tail = b"\x03xy"
         reader.feed(complete + truncated_tail)
         reader.close()
 
