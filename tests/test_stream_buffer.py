@@ -257,5 +257,28 @@ class BoundedStreamBufferTests(unittest.TestCase):
             buffer.read_exact(1)
 
 
+    def test_every_truncated_prefix_is_preserved_and_reported_at_eof(self):
+        payload = b"header!!"
+        for cut in range(len(payload)):
+            with self.subTest(cut=cut):
+                buffer = BoundedStreamBuffer(max_buffer_bytes=len(payload))
+                prefix = payload[:cut]
+                self.assertEqual(buffer.feed(prefix), cut)
+                buffer.close()
+
+                with self.assertRaises(UnexpectedStreamEOF) as caught:
+                    buffer.read_exact(len(payload))
+                self.assertEqual(
+                    (caught.exception.needed, caught.exception.available),
+                    (len(payload), cut),
+                )
+                self.assertEqual(buffer.available, cut)
+                self.assertEqual(buffer.read_available(), prefix)
+                self.assertEqual(buffer.available, 0)
+
+                with self.assertRaises(UnexpectedStreamEOF):
+                    buffer.read_exact(1)
+
+
 if __name__ == "__main__":
     unittest.main()
