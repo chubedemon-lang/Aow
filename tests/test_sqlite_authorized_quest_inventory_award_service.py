@@ -1,4 +1,5 @@
 """Tests for atomic session-authorized synthetic quest inventory awards."""
+import hashlib
 import os
 import sqlite3
 import tempfile
@@ -522,10 +523,13 @@ class SqliteAuthorizedQuestInventoryAwardServiceTests(unittest.TestCase):
             ).fetchone()[0],
             1,
         )
+        mutation_id = "quest-" + hashlib.sha256(
+            b"concurrent-identical-award"
+        ).hexdigest()
         self.assertEqual(
             self.db.execute(
-                "SELECT count(*) FROM inventory_mutations "
-                "WHERE request_id='concurrent-identical-award'"
+                "SELECT count(*) FROM inventory_mutations WHERE request_id=?",
+                (mutation_id,),
             ).fetchone()[0],
             1,
         )
