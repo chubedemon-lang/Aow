@@ -1630,6 +1630,25 @@ class SqliteSessionStoreTests(unittest.TestCase):
         self.assertFalse(self.db.in_transaction)
 
 
+    def test_integrity_audit_rolls_back_when_clock_fails(self):
+        token = self.store.issue(744)
+
+        def failing_clock():
+            raise RuntimeError("injected clock failure")
+
+        self.store.clock = failing_clock
+        with self.assertRaisesRegex(ValueError, "session clock failed"):
+            self.store.verify_integrity()
+
+        # The audit owns its read transaction and must release it even when
+        # the captured clock cannot be obtained.
+        self.assertFalse(self.db.in_transaction)
+
+        self.store.clock = lambda: self.now
+        self.assertEqual(self.store.resolve(token), 744)
+        self.assertFalse(self.db.in_transaction)
+
+
     def test_integrity_audit_runs_on_read_only_connection(self):
         token = self.store.issue(742)
         self.now += 60

@@ -46,4 +46,5 @@ The session-store regression suite covers:
 - rejection of future-dated sessions without repairing the row;
 - stable read-snapshot behavior while another connection issues a session;
 - refusal to take over a caller-owned transaction;
+- rollback of the audit snapshot when the injected clock fails;
 - rejection of a missing expiry index without recreating it or changing session rows.
