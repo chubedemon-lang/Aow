@@ -387,7 +387,7 @@ class SocketFrameChannelTests(unittest.TestCase):
     def test_truncated_peer_eof_keeps_local_write_direction_open(self):
         channel, peer, reader = make_channel()
         try:
-            peer.sendall(b"\\x03a")
+            peer.sendall(b"\x03a")
             peer.shutdown(socket.SHUT_WR)
 
             with self.assertRaises(TruncatedFrame):
