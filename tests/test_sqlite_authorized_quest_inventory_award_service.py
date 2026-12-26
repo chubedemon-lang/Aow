@@ -386,6 +386,81 @@ class SqliteAuthorizedQuestInventoryAwardServiceTests(unittest.TestCase):
         self.assertFalse(self.db.in_transaction)
 
 
+    def test_concurrent_cross_character_request_id_has_one_winner(self):
+        self.inventory.create(self.other_token, 202, capacity=4, max_stack=10)
+        connections = [
+            sqlite3.connect(
+                self.path, timeout=10, isolation_level=None,
+                check_same_thread=False,
+            )
+            for _ in range(2)
+        ]
+        self.addCleanup(lambda: [connection.close() for connection in connections])
+        services = [
+            SqliteAuthorizedQuestInventoryAwardService(
+                connection, ttl_seconds=30, clock=lambda: self.now[0]
+            )
+            for connection in connections
+        ]
+        barrier = threading.Barrier(2)
+        outcomes = []
+        outcome_lock = threading.Lock()
+
+        def award(service, token, character_id, quest_id, item_id):
+            try:
+                barrier.wait(5)
+                result = service.grant_once(
+                    token, character_id, "concurrent-shared-request",
+                    0, quest_id, item_id, 1,
+                )
+                outcome = ("awarded", result)
+            except QuestInventoryAwardConflict as exc:
+                outcome = ("conflict", exc)
+            except BaseException as exc:
+                outcome = ("error", exc)
+            with outcome_lock:
+                outcomes.append(outcome)
+
+        threads = [
+            threading.Thread(
+                target=award,
+                args=(services[0], self.owner_token, 101, 21, "gem"),
+            ),
+            threading.Thread(
+                target=award,
+                args=(services[1], self.other_token, 202, 22, "potion"),
+            ),
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(10)
+
+        self.assertTrue(all(not thread.is_alive() for thread in threads))
+        self.assertEqual(len(outcomes), 2)
+        self.assertFalse(
+            [outcome for outcome in outcomes if outcome[0] == "error"],
+            outcomes,
+        )
+        self.assertEqual(
+            sorted(outcome[0] for outcome in outcomes),
+            ["awarded", "conflict"],
+        )
+        owner_items = self.inventory.get(self.owner_token, 101).items
+        other_items = self.inventory.get(self.other_token, 202).items
+        self.assertIn(owner_items, ((), (("gem", 1),)))
+        self.assertIn(other_items, ((), (("potion", 1),)))
+        self.assertEqual(bool(owner_items) + bool(other_items), 1)
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM quest_inventory_awards "
+                "WHERE request_id='concurrent-shared-request'"
+            ).fetchone()[0],
+            1,
+        )
+        self.assertFalse(self.db.in_transaction)
+
+
 
 if __name__ == "__main__":
     unittest.main()
