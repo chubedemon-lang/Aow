@@ -461,6 +461,76 @@ class SqliteAuthorizedQuestInventoryAwardServiceTests(unittest.TestCase):
         self.assertFalse(self.db.in_transaction)
 
 
+    def test_concurrent_identical_request_replays_one_committed_award(self):
+        connections = [
+            sqlite3.connect(
+                self.path, timeout=10, isolation_level=None,
+                check_same_thread=False,
+            )
+            for _ in range(2)
+        ]
+        self.addCleanup(lambda: [connection.close() for connection in connections])
+        services = [
+            SqliteAuthorizedQuestInventoryAwardService(
+                connection, ttl_seconds=30, clock=lambda: self.now[0]
+            )
+            for connection in connections
+        ]
+        barrier = threading.Barrier(2)
+        outcomes = []
+        outcome_lock = threading.Lock()
+
+        def award(service):
+            try:
+                barrier.wait(5)
+                result = service.grant_once(
+                    self.owner_token, 101, "concurrent-identical-award",
+                    0, 31, "gem", 3,
+                )
+                outcome = ("ok", result)
+            except BaseException as exc:
+                outcome = ("error", exc)
+            with outcome_lock:
+                outcomes.append(outcome)
+
+        threads = [
+            threading.Thread(target=award, args=(services[0],)),
+            threading.Thread(target=award, args=(services[1],)),
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(10)
+
+        self.assertTrue(all(not thread.is_alive() for thread in threads))
+        self.assertEqual(len(outcomes), 2)
+        self.assertFalse(
+            [outcome for outcome in outcomes if outcome[0] == "error"],
+            outcomes,
+        )
+        results = [outcome[1] for outcome in outcomes]
+        self.assertEqual(sum(result.awarded for result in results), 1)
+        self.assertEqual(sum(result.replayed for result in results), 1)
+        self.assertEqual(results[0].snapshot, results[1].snapshot)
+        current = self.inventory.get(self.owner_token, 101)
+        self.assertEqual(current.items, (("gem", 3),))
+        self.assertEqual(current.revision, 1)
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM quest_inventory_awards "
+                "WHERE request_id='concurrent-identical-award'"
+            ).fetchone()[0],
+            1,
+        )
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM inventory_mutations "
+                "WHERE request_id='concurrent-identical-award'"
+            ).fetchone()[0],
+            1,
+        )
+        self.assertFalse(self.db.in_transaction)
+
 
 if __name__ == "__main__":
     unittest.main()
