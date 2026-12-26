@@ -5,7 +5,7 @@ import threading
 import unittest
 
 from server.frame_reader import CallbackFrameReader
-from server.socket_channel import SocketFrameChannel
+from server.socket_channel import SocketChannelWriteClosed, SocketFrameChannel
 
 
 def synthetic_probe(prefix):
@@ -111,6 +111,38 @@ class SocketChannelReaderConcurrencyTests(unittest.TestCase):
             self.assertFalse(receiver.is_alive())
             self.assertEqual(errors, [])
             self.assertIn(bytes(received), (payload_a + payload_b, payload_b + payload_a))
+        finally:
+            channel.close()
+            peer.close()
+
+
+    def test_local_write_half_close_keeps_read_direction_open(self):
+        local, peer = socket.socketpair()
+        reader = CallbackFrameReader(
+            synthetic_probe,
+            max_frame_bytes=16,
+            max_buffer_bytes=32,
+            max_probe_bytes=1,
+        )
+        channel = SocketFrameChannel(
+            local,
+            reader,
+            io_timeout_seconds=1.0,
+            max_read_chunk_bytes=16,
+        )
+
+        try:
+            self.assertTrue(channel.shutdown_write())
+            self.assertTrue(channel.write_eof)
+            self.assertFalse(channel.shutdown_write())
+            self.assertEqual(peer.recv(1), b"")
+
+            peer.sendall(b"\x01Z")
+            self.assertEqual(channel.receive_frame(), b"\x01Z")
+            self.assertFalse(channel.read_eof)
+
+            with self.assertRaises(SocketChannelWriteClosed):
+                channel.send_bytes(b"response")
         finally:
             channel.close()
             peer.close()
