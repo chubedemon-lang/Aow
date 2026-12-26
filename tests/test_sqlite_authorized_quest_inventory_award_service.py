@@ -662,6 +662,19 @@ class SqliteAuthorizedQuestInventoryAwardServiceTests(unittest.TestCase):
         self.assertEqual(owner.items, (("gem", 2),))
         self.assertEqual(other.items, (("gem", 2),))
         self.assertEqual((owner.revision, other.revision), (1, 1))
+
+        # Each character can independently replay its own committed award.
+        for service, token, character_id, request_id, original in (
+            (services[0], self.owner_token, 101, "character-101-quest-77", owner),
+            (services[1], self.other_token, 202, "character-202-quest-77", other),
+        ):
+            replay = service.grant_once(
+                token, character_id, request_id, 0, 77, "gem", 2
+            )
+            self.assertTrue(replay.replayed)
+            self.assertFalse(replay.awarded)
+            self.assertEqual(replay.snapshot, original)
+
         self.assertEqual(
             self.db.execute(
                 "SELECT count(*) FROM quest_inventory_awards "
