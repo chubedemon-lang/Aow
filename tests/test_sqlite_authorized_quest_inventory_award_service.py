@@ -360,5 +360,32 @@ class SqliteAuthorizedQuestInventoryAwardServiceTests(unittest.TestCase):
         self.assertEqual(HostileConnection.execute_calls, 0)
 
 
+    def test_request_id_cannot_replay_another_characters_quest_award(self):
+        self.inventory.create(self.other_token, 202, capacity=4, max_stack=10)
+        first = self.service.grant_once(
+            self.owner_token, 101, "shared-quest-request", 0, 7, "gem", 2
+        )
+        self.assertTrue(first.awarded)
+
+        with self.assertRaises(QuestInventoryAwardConflict):
+            self.service.grant_once(
+                self.other_token, 202, "shared-quest-request", 0, 8, "potion", 1
+            )
+
+        self.assertEqual(
+            self.inventory.get(self.owner_token, 101).items, (("gem", 2),)
+        )
+        self.assertEqual(self.inventory.get(self.other_token, 202).items, ())
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM quest_inventory_awards "
+                "WHERE request_id='shared-quest-request'"
+            ).fetchone()[0],
+            1,
+        )
+        self.assertFalse(self.db.in_transaction)
+
+
+
 if __name__ == "__main__":
     unittest.main()
