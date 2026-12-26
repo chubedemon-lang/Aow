@@ -182,5 +182,40 @@ class BoundedStreamBufferTests(unittest.TestCase):
         self.assertEqual(buffer.read_available(), b"ab")
 
 
+    def test_every_fragmentation_preserves_the_same_stream_bytes(self):
+        payload = b"alpha|beta|gamma"
+        # Every possible partition of this short byte stream is exercised.
+        # A bit set at boundary i means the transport split after byte i.
+        for mask in range(1 << (len(payload) - 1)):
+            with self.subTest(mask=mask):
+                buffer = BoundedStreamBuffer(max_buffer_bytes=len(payload))
+                start = 0
+                for boundary in range(1, len(payload)):
+                    if mask & (1 << (boundary - 1)):
+                        self.assertEqual(
+                            buffer.feed(payload[start:boundary]),
+                            boundary - start,
+                        )
+                        start = boundary
+                self.assertEqual(
+                    buffer.feed(payload[start:]),
+                    len(payload) - start,
+                )
+                self.assertEqual(buffer.available, len(payload))
+                self.assertEqual(buffer.read_exact(6), b"alpha|")
+                self.assertEqual(buffer.read_exact(4), b"beta")
+                self.assertEqual(buffer.read_exact(6), b"|gamma")
+                self.assertEqual(buffer.available, 0)
+
+    def test_coalesced_records_survive_partial_drain_and_next_feed(self):
+        buffer = BoundedStreamBuffer(max_buffer_bytes=12)
+        self.assertEqual(buffer.feed(b"oneTWO"), 6)
+        self.assertEqual(buffer.read_exact(3), b"one")
+        self.assertEqual(buffer.feed(b"three"), 5)
+        self.assertEqual(buffer.read_exact(3), b"TWO")
+        self.assertEqual(buffer.read_exact(5), b"three")
+        self.assertEqual(buffer.available, 0)
+
+
 if __name__ == "__main__":
     unittest.main()
