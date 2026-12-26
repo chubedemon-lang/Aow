@@ -226,6 +226,33 @@ class SocketFrameChannelTests(unittest.TestCase):
             channel.close()
             peer.close()
 
+    def test_frame_deadline_restarts_after_previous_frame_completes(self):
+        channel, peer, reader = make_channel(timeout=1.0, frame_timeout=0.1)
+        try:
+            reader.feed(b"\x01A")
+            with patch("server.socket_channel.time.monotonic", return_value=100.0):
+                self.assertEqual(channel.receive_frame(), b"\x01A")
+            self.assertIsNone(channel._pending_frame_deadline)
+
+            # A new incomplete frame receives a fresh deadline rather than
+            # inheriting the completed frame's elapsed budget.
+            reader.feed(b"\x03b")
+            with patch(
+                "server.socket_channel.time.monotonic",
+                side_effect=[200.0, 200.01],
+            ), patch(
+                "server.socket_channel.select.select",
+                return_value=([], [], []),
+            ):
+                with self.assertRaises(socket.timeout):
+                    channel.receive_frame()
+
+            self.assertEqual(channel._pending_frame_deadline, 200.1)
+            self.assertEqual(reader._buffer.peek(2), b"\x03b")
+        finally:
+            channel.close()
+            peer.close()
+
     def test_clean_peer_half_close_keeps_local_write_direction_open(self):
         channel, peer, _reader = make_channel()
         try:
