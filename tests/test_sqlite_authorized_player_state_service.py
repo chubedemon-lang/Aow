@@ -9,7 +9,11 @@ from server.sessions import SessionError
 from server.sqlite_authorized_player_state_service import (
     SqliteAuthorizedPlayerStateService,
 )
-from server.sqlite_player_state_store import PlayerAlreadyExists, PlayerSnapshot
+from server.sqlite_player_state_store import (
+    PlayerAlreadyExists,
+    PlayerOperationConflict,
+    PlayerSnapshot,
+)
 from server.sqlite_session_store import SqliteSessionStore
 from server.sqlite_authorized_transaction import authorized_character_transaction
 
@@ -152,7 +156,6 @@ class SqliteAuthorizedPlayerStateServiceTests(unittest.TestCase):
 
         # Request IDs are globally unique in the durable receipt table. A
         # different character must not receive the first character's receipt.
-        from server.sqlite_player_state_store import PlayerOperationConflict
         with self.assertRaises(PlayerOperationConflict):
             self.service.apply(
                 self.other_token, 202, "shared-request", 0, currency_delta=7
