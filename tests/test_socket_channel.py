@@ -231,7 +231,7 @@ class SocketFrameChannelTests(unittest.TestCase):
         try:
             reader.feed(b"\x01A")
             with patch("server.socket_channel.time.monotonic", return_value=100.0):
-                self.assertEqual(channel.receive_frame(), b"\\x01A")
+                self.assertEqual(channel.receive_frame(), b"\x01A")
             self.assertIsNone(channel._pending_frame_deadline)
 
             # A new incomplete frame receives a fresh deadline rather than
@@ -248,7 +248,7 @@ class SocketFrameChannelTests(unittest.TestCase):
                     channel.receive_frame()
 
             self.assertEqual(channel._pending_frame_deadline, 200.1)
-            self.assertEqual(reader._buffer.peek(2), b"\\x03b")
+            self.assertEqual(reader._buffer.peek(2), b"\x03b")
         finally:
             channel.close()
             peer.close()
