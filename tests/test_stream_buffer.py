@@ -217,5 +217,16 @@ class BoundedStreamBufferTests(unittest.TestCase):
         self.assertEqual(buffer.available, 0)
 
 
+    def test_capacity_is_reusable_after_partial_drain(self):
+        buffer = BoundedStreamBuffer(max_buffer_bytes=6)
+        self.assertEqual(buffer.feed(b"abcdef"), 6)
+        self.assertEqual(buffer.read_exact(4), b"abcd")
+        # Capacity limits currently buffered bytes, not lifetime bytes fed.
+        self.assertEqual(buffer.feed(b"WXYZ"), 4)
+        self.assertEqual(buffer.available, 6)
+        self.assertEqual(buffer.read_exact(6), b"efWXYZ")
+        self.assertEqual(buffer.available, 0)
+
+
 if __name__ == "__main__":
     unittest.main()
