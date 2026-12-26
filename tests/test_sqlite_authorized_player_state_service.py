@@ -141,6 +141,37 @@ class SqliteAuthorizedPlayerStateServiceTests(unittest.TestCase):
             )
         self.assertEqual(self.service.get_snapshot(self.owner_token, 101).currency, 95)
 
+    def test_idempotency_key_cannot_replay_another_characters_mutation(self):
+        self.service.create_snapshot(self.owner_token, 101, currency=100)
+        self.service.create_snapshot(self.other_token, 202, currency=40)
+
+        first = self.service.apply(
+            self.owner_token, 101, "shared-request", 0, currency_delta=-10
+        )
+        self.assertEqual(first.snapshot.currency, 90)
+
+        # Request IDs are globally unique in the durable receipt table. A
+        # different character must not receive the first character's receipt.
+        from server.sqlite_player_state_store import PlayerOperationConflict
+        with self.assertRaises(PlayerOperationConflict):
+            self.service.apply(
+                self.other_token, 202, "shared-request", 0, currency_delta=7
+            )
+
+        self.assertEqual(
+            self.service.get_snapshot(self.owner_token, 101).currency, 90
+        )
+        self.assertEqual(
+            self.service.get_snapshot(self.other_token, 202).currency, 40
+        )
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM player_state_mutations "
+                "WHERE request_id='shared-request'"
+            ).fetchone()[0],
+            1,
+        )
+
     def test_duplicate_snapshot_creation_is_rejected(self):
         self.service.create_snapshot(self.owner_token, 101)
         with self.assertRaises(PlayerAlreadyExists):
