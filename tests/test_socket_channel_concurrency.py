@@ -137,8 +137,8 @@ class SocketChannelReaderConcurrencyTests(unittest.TestCase):
             self.assertFalse(channel.shutdown_write())
             self.assertEqual(peer.recv(1), b"")
 
-            peer.sendall(b"\\x01Z")
-            self.assertEqual(channel.receive_frame(), b"\\x01Z")
+            peer.sendall(b"\x01Z")
+            self.assertEqual(channel.receive_frame(), b"\x01Z")
             self.assertFalse(channel.read_eof)
 
             with self.assertRaises(SocketChannelWriteClosed):
