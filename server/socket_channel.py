@@ -45,8 +45,9 @@ class SocketFrameChannel:
     cannot interleave their byte sequences. Either peer may half-close its
     write direction while the opposite direction remains usable. A remote
     write-half-close is reported as None after all complete buffered frames
-    have been drained; the local write direction remains usable until it is
-    explicitly shut down or the channel is closed.
+    have been drained; a truncated final frame raises TruncatedFrame and marks
+    only the read direction as EOF. The local write direction remains usable
+    until it is explicitly shut down or the channel is closed.
     """
 
     def __init__(
