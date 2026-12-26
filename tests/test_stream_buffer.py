@@ -228,5 +228,34 @@ class BoundedStreamBufferTests(unittest.TestCase):
         self.assertEqual(buffer.available, 0)
 
 
+    def test_close_is_idempotent_and_remaining_bytes_drain_in_order(self):
+        buffer = BoundedStreamBuffer(max_buffer_bytes=5)
+        buffer.feed(b"abcde")
+        self.assertEqual(buffer.read_exact(2), b"ab")
+
+        buffer.close()
+        buffer.close()
+
+        self.assertEqual(buffer.read_available(1), b"c")
+        self.assertEqual(buffer.read_exact(2), b"de")
+        self.assertEqual(buffer.available, 0)
+        with self.assertRaises(UnexpectedStreamEOF) as caught:
+            buffer.read_exact(1)
+        self.assertEqual((caught.exception.needed, caught.exception.available), (1, 0))
+
+    def test_zero_length_operations_are_noops_after_eof(self):
+        buffer = BoundedStreamBuffer()
+        buffer.close()
+
+        self.assertEqual(buffer.peek(0), b"")
+        self.assertEqual(buffer.read_exact(0), b"")
+        self.assertEqual(buffer.read_available(0), b"")
+        self.assertEqual(buffer.discard(0), 0)
+        self.assertEqual(buffer.available, 0)
+
+        with self.assertRaises(UnexpectedStreamEOF):
+            buffer.read_exact(1)
+
+
 if __name__ == "__main__":
     unittest.main()
