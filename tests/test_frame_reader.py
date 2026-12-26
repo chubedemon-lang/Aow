@@ -162,6 +162,26 @@ class CallbackFrameReaderTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             CallbackFrameReader(None)
 
+    def test_complete_frame_is_drained_before_truncated_tail_is_reported(self):
+        reader = CallbackFrameReader(one_byte_synthetic_probe)
+        complete = b"\x01A"
+        truncated_tail = b"\x03xy"
+        reader.feed(complete + truncated_tail)
+        reader.close()
+
+        self.assertEqual(reader.read_frame(), complete)
+        self.assertEqual(reader.available, len(truncated_tail))
+
+        with self.assertRaises(TruncatedFrame) as caught:
+            reader.read_frame()
+        self.assertEqual(
+            (caught.exception.expected, caught.exception.available),
+            (4, len(truncated_tail)),
+        )
+        # The incomplete next frame remains intact for diagnostics; it is
+        # never consumed merely because a preceding frame was complete.
+        self.assertEqual(reader.available, len(truncated_tail))
+
 
 if __name__ == "__main__":
     unittest.main()
