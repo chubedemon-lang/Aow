@@ -9,6 +9,7 @@ from server.frame_reader import (
     InvalidFrameSize,
     TruncatedFrame,
 )
+from server.stream_buffer import StreamClosedError
 
 
 def one_byte_synthetic_probe(prefix):
@@ -147,6 +148,32 @@ class CallbackFrameReaderTests(unittest.TestCase):
                 state["mutate"] = False
                 self.assertEqual(reader.read_frame(), b"\x01A")
                 self.assertEqual(reader.available, 0)
+
+    def test_close_is_idempotent_and_complete_frames_remain_readable(self):
+        reader = CallbackFrameReader(one_byte_synthetic_probe)
+        reader.feed(b"\x01A\x02BC")
+
+        reader.close()
+        reader.close()
+
+        self.assertTrue(reader.closed)
+        self.assertEqual(reader.read_frame(), b"\x01A")
+        self.assertEqual(reader.read_frame(), b"\x02BC")
+        self.assertIsNone(reader.read_frame())
+        self.assertEqual(reader.available, 0)
+
+    def test_feed_after_close_is_rejected_without_changing_buffer(self):
+        reader = CallbackFrameReader(one_byte_synthetic_probe)
+        reader.feed(b"\x01A")
+        reader.close()
+
+        for chunk in (b"", b"\x01B"):
+            with self.subTest(chunk=chunk), self.assertRaises(StreamClosedError):
+                reader.feed(chunk)
+
+        self.assertEqual(reader.available, 2)
+        self.assertEqual(reader.read_frame(), b"\x01A")
+        self.assertIsNone(reader.read_frame())
 
     def test_invalid_limits_are_rejected(self):
         for kwargs in (
