@@ -35,8 +35,6 @@ class SocketChannelReaderConcurrencyTests(unittest.TestCase):
         errors = []
 
         try:
-            # Buffer both frames before either consumer starts. The channel's
-            # single-consumer lock must assign each complete frame once.
             reader.feed(b"\x01A\x01B")
 
             def consume():
@@ -46,10 +44,7 @@ class SocketChannelReaderConcurrencyTests(unittest.TestCase):
                 except BaseException as exc:
                     errors.append(exc)
 
-            workers = [
-                threading.Thread(target=consume),
-                threading.Thread(target=consume),
-            ]
+            workers = [threading.Thread(target=consume), threading.Thread(target=consume)]
             for worker in workers:
                 worker.start()
             start.wait(timeout=1.0)
@@ -64,7 +59,6 @@ class SocketChannelReaderConcurrencyTests(unittest.TestCase):
             channel.close()
             peer.close()
 
-
     def test_concurrent_writes_are_not_interleaved(self):
         local, peer = socket.socketpair()
         peer.settimeout(2.0)
@@ -74,14 +68,14 @@ class SocketChannelReaderConcurrencyTests(unittest.TestCase):
             max_buffer_bytes=32,
             max_probe_bytes=1,
         )
+        payload_a = b"A" * 65536
+        payload_b = b"B" * 65536
         channel = SocketFrameChannel(
             local,
             reader,
             io_timeout_seconds=2.0,
-            max_write_bytes=4096,
+            max_write_bytes=max(len(payload_a), len(payload_b)),
         )
-        payload_a = b"A" * 65536
-        payload_b = b"B" * 65536
         start = threading.Barrier(3)
         received = bytearray()
         errors = []
@@ -104,29 +98,19 @@ class SocketChannelReaderConcurrencyTests(unittest.TestCase):
                 errors.append(exc)
 
         receiver = threading.Thread(target=consume_peer)
-        writers = [
-            threading.Thread(target=send, args=(payload_a,)),
-            threading.Thread(target=send, args=(payload_b,)),
-        ]
-
+        writers = [threading.Thread(target=send, args=(payload_a,)), threading.Thread(target=send, args=(payload_b,))]
         try:
             receiver.start()
             for worker in writers:
                 worker.start()
             start.wait(timeout=2.0)
-
             for worker in writers:
                 worker.join(timeout=3.0)
             receiver.join(timeout=3.0)
-
             self.assertFalse(any(worker.is_alive() for worker in writers))
             self.assertFalse(receiver.is_alive())
             self.assertEqual(errors, [])
-            actual = bytes(received)
-            self.assertIn(actual, (
-                payload_a + payload_b,
-                payload_b + payload_a,
-            ))
+            self.assertIn(bytes(received), (payload_a + payload_b, payload_b + payload_a))
         finally:
             channel.close()
             peer.close()
