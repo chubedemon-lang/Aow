@@ -86,5 +86,25 @@ class SyntheticShopPurchaseIdempotencyTests(unittest.TestCase):
         self.assertEqual(report["status"], "no_domain_stores")
 
 
+    def test_replay_returns_original_receipt_after_catalog_changes(self):
+        first = self.domain.buy_item(
+            self.character_id, "test.potion", count=1, request_id="purchase-stable"
+        )
+        self.domain.set_shop_item("test.potion", 250, enabled=False)
+        replay = self.domain.buy_item(
+            self.character_id, "test.potion", count=1, request_id="purchase-stable"
+        )
+        self.assertEqual(replay, first)
+        self.assertEqual(self.domain.list_inventory(self.character_id), [
+            {"item_id": "test.potion", "quantity": 1}
+        ])
+        with self.domain.connection() as db:
+            balance = db.execute(
+                "SELECT balance FROM wallets WHERE character_id=?",
+                (self.character_id,),
+            ).fetchone()["balance"]
+        self.assertEqual(balance, 400)
+
+
 if __name__ == "__main__":
     unittest.main()
