@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 
 from server.mock import Domain
+from tools.sqlite_domain_audit import inspect_domain_database
 
 
 class SyntheticShopPurchaseIdempotencyTests(unittest.TestCase):
@@ -69,6 +70,20 @@ class SyntheticShopPurchaseIdempotencyTests(unittest.TestCase):
                 "SELECT balance FROM wallets WHERE character_id=?", (self.character_id,)
             ).fetchone()["balance"]
         self.assertEqual(balance, 500)
+
+
+    def test_mock_receipts_do_not_activate_authorized_shop_audit(self):
+        with self.domain.connection() as db:
+            tables = {
+                row["name"]
+                for row in db.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                ).fetchall()
+            }
+        self.assertIn("mock_shop_purchase_receipts", tables)
+        self.assertNotIn("shop_purchase_receipts", tables)
+        report = inspect_domain_database(self.domain.database)
+        self.assertEqual(report["status"], "no_domain_stores")
 
 
 if __name__ == "__main__":
