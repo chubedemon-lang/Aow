@@ -4,7 +4,7 @@ The one-byte test format is synthetic and does not describe AOW framing.
 """
 import unittest
 
-from server.frame_reader import CallbackFrameReader
+from server.frame_reader import CallbackFrameReader, TruncatedFrame
 
 
 def synthetic_length_probe(prefix):
@@ -15,7 +15,7 @@ def synthetic_length_probe(prefix):
 
 class FrameReaderFragmentationMatrixTests(unittest.TestCase):
     def test_two_coalesced_synthetic_frames_survive_every_chunk_partition(self):
-        frames = (b"\x03abc", b"\x02XY")
+        frames = (b"\\x03abc", b"\\x02XY")
         stream = b"".join(frames)
 
         # Each of the six inter-byte boundaries can either split a transport
@@ -57,6 +57,50 @@ class FrameReaderFragmentationMatrixTests(unittest.TestCase):
 
                 self.assertEqual(tuple(decoded), frames)
                 self.assertEqual(reader.available, 0)
+
+    def test_eof_at_every_byte_offset_preserves_only_the_incomplete_tail(self):
+        frames = (b"\\x03abc", b"\\x02XY")
+        stream = b"".join(frames)
+
+        for cut in range(len(stream) + 1):
+            with self.subTest(cut=cut):
+                reader = CallbackFrameReader(
+                    synthetic_length_probe,
+                    max_frame_bytes=8,
+                    max_buffer_bytes=16,
+                    max_probe_bytes=1,
+                )
+                reader.feed(stream[:cut])
+                reader.close()
+
+                decoded = []
+                truncated = None
+                while True:
+                    try:
+                        frame = reader.read_frame()
+                    except TruncatedFrame as error:
+                        truncated = error
+                        break
+                    if frame is None:
+                        break
+                    decoded.append(frame)
+
+                expected_complete = tuple(
+                    frame for frame in frames
+                    if sum(map(len, frames[:frames.index(frame) + 1])) <= cut
+                )
+                self.assertEqual(tuple(decoded), expected_complete)
+
+                remaining = stream[cut - (len(stream[:cut]) - len(b"".join(decoded))):cut]
+                expected_tail = cut - sum(map(len, decoded))
+                self.assertEqual(reader.available, expected_tail)
+
+                if expected_tail:
+                    self.assertIsNotNone(truncated)
+                    self.assertEqual(truncated.available, expected_tail)
+                    self.assertEqual(reader.buffered_bytes, stream[sum(map(len, decoded)):cut])
+                else:
+                    self.assertIsNone(truncated)
 
 
 if __name__ == "__main__":
