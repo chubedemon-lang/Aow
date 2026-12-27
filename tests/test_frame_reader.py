@@ -249,6 +249,28 @@ class CallbackFrameReaderTests(unittest.TestCase):
         # never consumed merely because a preceding frame was complete.
         self.assertEqual(reader.available, len(truncated_tail))
 
+    def test_probe_limit_reports_total_buffered_bytes_but_only_exposes_prefix(self):
+        observed = []
+
+        def probe(prefix):
+            observed.append(prefix)
+            return None
+
+        reader = CallbackFrameReader(
+            probe,
+            max_probe_bytes=3,
+            max_buffer_bytes=16,
+        )
+        reader.feed(b"abcdefgh")
+
+        with self.assertRaises(FrameProbeLimitExceeded) as caught:
+            reader.read_frame()
+
+        self.assertEqual(caught.exception.available, 8)
+        self.assertEqual(caught.exception.limit, 3)
+        self.assertEqual(observed, [b"abc"])
+        self.assertEqual(reader.available, 8)
+
 
 if __name__ == "__main__":
     unittest.main()
