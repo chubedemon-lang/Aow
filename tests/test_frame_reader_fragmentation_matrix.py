@@ -15,7 +15,7 @@ def synthetic_length_probe(prefix):
 
 class FrameReaderFragmentationMatrixTests(unittest.TestCase):
     def test_two_coalesced_synthetic_frames_survive_every_chunk_partition(self):
-        frames = (b"\\x03abc", b"\\x02XY")
+        frames = (b"\x03abc", b"\x02XY")
         stream = b"".join(frames)
 
         # Each of the six inter-byte boundaries can either split a transport
@@ -59,7 +59,7 @@ class FrameReaderFragmentationMatrixTests(unittest.TestCase):
                 self.assertEqual(reader.available, 0)
 
     def test_eof_at_every_byte_offset_preserves_only_the_incomplete_tail(self):
-        frames = (b"\\x03abc", b"\\x02XY")
+        frames = (b"\x03abc", b"\x02XY")
         stream = b"".join(frames)
 
         for cut in range(len(stream) + 1):
