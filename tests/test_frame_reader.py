@@ -344,7 +344,7 @@ class CallbackFrameReaderTests(unittest.TestCase):
                 raise RuntimeError("synthetic transient probe failure")
             return prefix[0] + 1
 
-        reader = CallbackFrameReader(flaky_probe)
+        reader = CallbackFrameReader(flaky_probe, max_probe_bytes=1)
         reader.feed(b"\x01A")
 
         with self.assertRaisesRegex(RuntimeError, "synthetic transient probe failure"):
