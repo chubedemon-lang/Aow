@@ -305,5 +305,35 @@ class CallbackFrameReaderTests(unittest.TestCase):
         self.assertEqual(reader.available, 8)
 
 
+    def test_probe_cannot_swallow_reentrancy_errors_and_mutate_reader(self):
+        for operation in ("feed", "close"):
+            with self.subTest(operation=operation):
+                swallowed = []
+                reader = None
+
+                def probe(prefix):
+                    try:
+                        if operation == "feed":
+                            reader.feed(b"X")
+                        else:
+                            reader.close()
+                    except FrameReaderReentrancyError:
+                        swallowed.append(operation)
+                    return prefix[0] + 1
+
+                reader = CallbackFrameReader(probe)
+                reader.feed(b"\x01A")
+
+                self.assertEqual(reader.read_frame(), b"\x01A")
+                self.assertEqual(swallowed, [operation])
+                self.assertFalse(reader.closed)
+                self.assertEqual(reader.available, 0)
+
+                # The failed callback-side mutation must not poison the reader.
+                reader.feed(b"\x01B")
+                self.assertEqual(reader.read_frame(), b"\x01B")
+                self.assertEqual(reader.available, 0)
+
+
 if __name__ == "__main__":
     unittest.main()
