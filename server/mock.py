@@ -40,7 +40,7 @@ def initialize(conn):
             PRIMARY KEY(character_id, item_id),
             FOREIGN KEY(character_id) REFERENCES characters(id)
         );
-        CREATE TABLE IF NOT EXISTS shop_purchase_receipts (
+        CREATE TABLE IF NOT EXISTS mock_shop_purchase_receipts (
             character_id INTEGER NOT NULL,
             request_id TEXT NOT NULL,
             item_id TEXT NOT NULL,
@@ -239,7 +239,7 @@ class Domain:
             if request_id is not None:
                 receipt = db.execute(
                     """SELECT item_id, quantity, total, balance
-                       FROM shop_purchase_receipts
+                       FROM mock_shop_purchase_receipts
                        WHERE character_id=? AND request_id=?""",
                     (character_id, request_id),
                 ).fetchone()
@@ -281,7 +281,7 @@ class Domain:
             ).fetchone()["balance"]
             if request_id is not None:
                 db.execute(
-                    """INSERT INTO shop_purchase_receipts
+                    """INSERT INTO mock_shop_purchase_receipts
                        (character_id, request_id, item_id, quantity, total, balance)
                        VALUES (?, ?, ?, ?, ?, ?)""",
                     (character_id, request_id, item_id, count, total, balance),
