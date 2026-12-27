@@ -73,6 +73,16 @@ class FrameReaderFragmentationMatrixTests(unittest.TestCase):
                 reader.feed(stream[:cut])
                 reader.close()
 
+                expected_complete = []
+                offset = 0
+                for frame in frames:
+                    if cut >= offset + len(frame):
+                        expected_complete.append(frame)
+                        offset += len(frame)
+                    else:
+                        break
+                expected_tail = stream[offset:cut]
+
                 decoded = []
                 truncated = None
                 while True:
@@ -85,20 +95,13 @@ class FrameReaderFragmentationMatrixTests(unittest.TestCase):
                         break
                     decoded.append(frame)
 
-                expected_complete = tuple(
-                    frame for frame in frames
-                    if sum(map(len, frames[:frames.index(frame) + 1])) <= cut
-                )
-                self.assertEqual(tuple(decoded), expected_complete)
-
-                remaining = stream[cut - (len(stream[:cut]) - len(b"".join(decoded))):cut]
-                expected_tail = cut - sum(map(len, decoded))
-                self.assertEqual(reader.available, expected_tail)
+                self.assertEqual(tuple(decoded), tuple(expected_complete))
+                self.assertEqual(reader.available, len(expected_tail))
 
                 if expected_tail:
                     self.assertIsNotNone(truncated)
-                    self.assertEqual(truncated.available, expected_tail)
-                    self.assertEqual(reader.buffered_bytes, stream[sum(map(len, decoded)):cut])
+                    self.assertEqual(truncated.available, len(expected_tail))
+                    self.assertEqual(truncated.expected, expected_tail[0] + 1)
                 else:
                     self.assertIsNone(truncated)
 
