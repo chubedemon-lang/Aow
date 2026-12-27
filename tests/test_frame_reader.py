@@ -189,6 +189,46 @@ class CallbackFrameReaderTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             CallbackFrameReader(None)
 
+    def test_probe_receives_immutable_prefix_capped_at_configured_limit(self):
+        observed = []
+
+        def probe(prefix):
+            observed.append(prefix)
+            return None
+
+        reader = CallbackFrameReader(
+            probe,
+            max_probe_bytes=3,
+            max_buffer_bytes=16,
+        )
+        reader.feed(b"abcdefgh")
+        with self.assertRaises(FrameProbeLimitExceeded):
+            reader.read_frame()
+
+        self.assertEqual(observed, [b"abc"])
+        self.assertIs(type(observed[0]), bytes)
+        self.assertEqual(reader.available, 8)
+
+    def test_probe_is_not_called_again_after_limit_error_without_new_input(self):
+        calls = []
+
+        def probe(prefix):
+            calls.append(prefix)
+            return None
+
+        reader = CallbackFrameReader(
+            probe,
+            max_probe_bytes=2,
+            max_buffer_bytes=8,
+        )
+        reader.feed(b"ab")
+        for _ in range(2):
+            with self.assertRaises(FrameProbeLimitExceeded):
+                reader.read_frame()
+
+        self.assertEqual(calls, [b"ab", b"ab"])
+        self.assertEqual(reader.available, 2)
+
     def test_complete_frame_is_drained_before_truncated_tail_is_reported(self):
         reader = CallbackFrameReader(one_byte_synthetic_probe)
         complete = b"\x01A"
