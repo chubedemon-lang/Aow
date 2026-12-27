@@ -4,6 +4,7 @@ These tests exercise only the local SQLite domain. They do not define AOW
 wire messages, item identifiers, or original APK behavior.
 """
 
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -24,9 +25,7 @@ class SyntheticShopReceiptWriteRollbackTests(unittest.TestCase):
     def tearDown(self):
         self.temp_dir.cleanup()
 
-    def test_receipt_insert_failure_rolls_back_wallet_and_inventory(self):
-        # Simulate a persistence-layer failure after wallet/inventory writes.
-        # The trigger aborts the final receipt insert inside the same transaction.
+    def _reject_receipt_writes(self):
         with self.domain.connection() as db:
             db.execute(
                 """
@@ -38,8 +37,13 @@ class SyntheticShopReceiptWriteRollbackTests(unittest.TestCase):
                 """
             )
 
+    def test_receipt_insert_failure_rolls_back_wallet_and_inventory(self):
+        # Fail the final durable write after the purchase has staged its
+        # wallet and inventory mutations in the same SQLite transaction.
+        self._reject_receipt_writes()
+
         with self.assertRaisesRegex(
-            Exception, "simulated receipt storage failure"
+            sqlite3.IntegrityError, "simulated receipt storage failure"
         ):
             self.domain.buy_item(
                 self.character_id,
@@ -64,18 +68,11 @@ class SyntheticShopReceiptWriteRollbackTests(unittest.TestCase):
         self.assertEqual(receipt_count, 0)
 
     def test_purchase_can_succeed_after_receipt_storage_recovers(self):
-        with self.domain.connection() as db:
-            db.execute(
-                """
-                CREATE TRIGGER reject_mock_purchase_receipt
-                BEFORE INSERT ON mock_shop_purchase_receipts
-                BEGIN
-                    SELECT RAISE(ABORT, 'simulated receipt storage failure');
-                END
-                """
-            )
+        self._reject_receipt_writes()
 
-        with self.assertRaisesRegex(Exception, "simulated receipt storage failure"):
+        with self.assertRaisesRegex(
+            sqlite3.IntegrityError, "simulated receipt storage failure"
+        ):
             self.domain.buy_item(
                 self.character_id,
                 "test.potion",
