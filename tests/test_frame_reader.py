@@ -249,6 +249,15 @@ class CallbackFrameReaderTests(unittest.TestCase):
         # never consumed merely because a preceding frame was complete.
         self.assertEqual(reader.available, len(truncated_tail))
 
+        # Repeated reads at EOF must be deterministic and non-consuming.
+        with self.assertRaises(TruncatedFrame) as repeated:
+            reader.read_frame()
+        self.assertEqual(
+            (repeated.exception.expected, repeated.exception.available),
+            (caught.exception.expected, caught.exception.available),
+        )
+        self.assertEqual(reader.available, len(truncated_tail))
+
     def test_probe_limit_reports_total_buffered_bytes_but_only_exposes_prefix(self):
         observed = []
 
