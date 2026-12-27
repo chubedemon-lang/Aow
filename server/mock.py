@@ -40,6 +40,16 @@ def initialize(conn):
             PRIMARY KEY(character_id, item_id),
             FOREIGN KEY(character_id) REFERENCES characters(id)
         );
+        CREATE TABLE IF NOT EXISTS mock_shop_purchase_receipts (
+            character_id INTEGER NOT NULL,
+            request_id TEXT NOT NULL,
+            item_id TEXT NOT NULL,
+            quantity INTEGER NOT NULL CHECK(quantity > 0),
+            total INTEGER NOT NULL CHECK(total > 0),
+            balance INTEGER NOT NULL CHECK(balance >= 0),
+            PRIMARY KEY(character_id, request_id),
+            FOREIGN KEY(character_id) REFERENCES characters(id)
+        );
     """)
     conn.commit()
 
@@ -208,17 +218,40 @@ class Domain:
                 (item_id, price, int(enabled)),
             )
 
-    def buy_item(self, character_id, item_id, count=1):
-        """Synthetic shop purchase: atomically debit wallet and grant inventory."""
+    def buy_item(self, character_id, item_id, count=1, request_id=None):
+        """Synthetic purchase with an optional per-character idempotency key."""
         if type(character_id) is not int or character_id < 1:
             raise ValueError("invalid character id")
         item_id = _validate_item_id(item_id)
         if type(count) is not int or not 1 <= count <= 100:
             raise ValueError("invalid count")
+        if request_id is not None:
+            if (
+                type(request_id) is not str
+                or not 1 <= len(request_id) <= 128
+                or not all(ch.isascii() and (ch.isalnum() or ch in "._:-") for ch in request_id)
+            ):
+                raise ValueError("invalid request id")
         with self.connection() as db:
             db.execute("BEGIN IMMEDIATE")
             if db.execute("SELECT 1 FROM characters WHERE id=?", (character_id,)).fetchone() is None:
                 raise KeyError("character not found")
+            if request_id is not None:
+                receipt = db.execute(
+                    """SELECT item_id, quantity, total, balance
+                       FROM mock_shop_purchase_receipts
+                       WHERE character_id=? AND request_id=?""",
+                    (character_id, request_id),
+                ).fetchone()
+                if receipt is not None:
+                    if receipt["item_id"] != item_id or receipt["quantity"] != count:
+                        raise ValueError("idempotency key conflict")
+                    return {
+                        "item_id": receipt["item_id"],
+                        "quantity_purchased": receipt["quantity"],
+                        "total": receipt["total"],
+                        "balance": receipt["balance"],
+                    }
             catalog = db.execute(
                 "SELECT price FROM shop_catalog WHERE item_id=? AND enabled=1", (item_id,)
             ).fetchone()
@@ -246,6 +279,13 @@ class Domain:
             balance = db.execute(
                 "SELECT balance FROM wallets WHERE character_id=?", (character_id,)
             ).fetchone()["balance"]
+            if request_id is not None:
+                db.execute(
+                    """INSERT INTO mock_shop_purchase_receipts
+                       (character_id, request_id, item_id, quantity, total, balance)
+                       VALUES (?, ?, ?, ?, ?, ?)""",
+                    (character_id, request_id, item_id, count, total, balance),
+                )
             return {"item_id": item_id, "quantity_purchased": count, "total": total, "balance": balance}
 
 
