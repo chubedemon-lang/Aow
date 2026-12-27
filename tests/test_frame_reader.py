@@ -322,16 +322,16 @@ class CallbackFrameReaderTests(unittest.TestCase):
                     return prefix[0] + 1
 
                 reader = CallbackFrameReader(probe)
-                reader.feed(b"\\x01A")
+                reader.feed(b"\x01A")
 
-                self.assertEqual(reader.read_frame(), b"\\x01A")
+                self.assertEqual(reader.read_frame(), b"\x01A")
                 self.assertEqual(swallowed, [operation])
                 self.assertFalse(reader.closed)
                 self.assertEqual(reader.available, 0)
 
                 # The failed callback-side mutation must not poison the reader.
-                reader.feed(b"\\x01B")
-                self.assertEqual(reader.read_frame(), b"\\x01B")
+                reader.feed(b"\x01B")
+                self.assertEqual(reader.read_frame(), b"\x01B")
                 self.assertEqual(reader.available, 0)
 
 
