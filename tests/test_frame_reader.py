@@ -272,5 +272,29 @@ class CallbackFrameReaderTests(unittest.TestCase):
         self.assertEqual(reader.available, 8)
 
 
+    def test_eof_at_probe_limit_reports_truncation_and_preserves_all_bytes(self):
+        observed = []
+
+        def probe(prefix):
+            observed.append(prefix)
+            return None
+
+        reader = CallbackFrameReader(
+            probe,
+            max_probe_bytes=3,
+            max_buffer_bytes=16,
+        )
+        reader.feed(b"abcdefgh")
+        reader.close()
+
+        with self.assertRaises(TruncatedFrame) as caught:
+            reader.read_frame()
+
+        self.assertIsNone(caught.exception.expected)
+        self.assertEqual(caught.exception.available, 8)
+        self.assertEqual(observed, [b"abc"])
+        self.assertEqual(reader.available, 8)
+
+
 if __name__ == "__main__":
     unittest.main()
