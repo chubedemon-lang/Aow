@@ -159,8 +159,21 @@ class AuthorizedMovementCoordinatorTests(unittest.TestCase):
         self.assertTrue(self.movement_clock.closed)
         self.assertEqual(self.coordinator.close(), 0)
 
+        def unexpected_service_access(*args, **kwargs):
+            raise AssertionError("closed coordinator consulted the map service")
+
+        self.service.get_position = unexpected_service_access
         with self.assertRaises(MovementClockClosedError):
             self.coordinator.prime(self.owner, 101)
+        with self.assertRaises(MovementClockClosedError):
+            self.coordinator.move(
+                self.owner, 101, "move-after-close", 1, 7, 1, 0,
+                max_speed=5,
+            )
+        with self.assertRaises(MovementClockClosedError):
+            self.coordinator.leave_map(
+                self.owner, 101, "leave-after-close", 1, 7
+            )
         self.assertEqual(self.movement_clock.active_count, 0)
 
     def test_leave_after_close_does_not_mutate_durable_map_state(self):
