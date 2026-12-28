@@ -141,7 +141,7 @@ class SessionTests(unittest.TestCase):
                 "SELECT account_id FROM characters WHERE id=?", (character_id,)
             ).fetchone()[0]
         token = self.sessions.issue(account_id)
-        other_token = self.sessions.issue(account_id + 1000)
+        other_token = self.sessions.issue(account_id)
 
         original_connect = self.domain.connect
         connect_started = threading.Event()
