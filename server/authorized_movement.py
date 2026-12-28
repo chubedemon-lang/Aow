@@ -7,6 +7,7 @@ import hashlib
 
 from server.monotonic_movement_clock import (
     MonotonicMovementClock,
+    MovementClockClosedError,
 )
 from server.sessions import SessionError
 from server.sqlite_authorized_map_position_service import (
@@ -75,7 +76,14 @@ class AuthorizedMovementCoordinator:
         )
 
     def leave_map(self, token, character_id, request_id, expected_revision, map_id):
-        """Leave the current map and discard its timing baseline on success."""
+        """Leave the current map and discard its timing baseline on success.
+
+        Once terminal shutdown closes the clock, reject the operation before
+        changing durable map state. The host must still stop dispatching work
+        before close() to serialize shutdown with in-flight service calls.
+        """
+        if self.clock.closed:
+            raise MovementClockClosedError("movement clock is closed")
         result = self.service.leave_map(
             token, character_id, request_id, expected_revision, map_id
         )
