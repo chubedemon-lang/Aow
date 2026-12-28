@@ -1,0 +1,80 @@
+"""Trusted-clock composition for synthetic authorized map movement.
+
+This coordinator deliberately accepts no client timestamp or elapsed interval.
+It is a local server-domain helper, not an AOW movement or wire contract.
+"""
+from server.monotonic_movement_clock import (
+    MonotonicMovementClock,
+    MovementClockError,
+)
+from server.sessions import SessionError
+from server.sqlite_authorized_map_position_service import (
+    SqliteAuthorizedMapPositionService,
+)
+
+
+class MovementBaselineRequired(SessionError):
+    """A character needs a trusted server-time baseline before moving."""
+
+
+class AuthorizedMovementCoordinator:
+    """Compose ownership checks, monotonic timing and durable validated moves.
+
+    Call prime() after a successful map join. Call forget() on disconnect or
+    terminal session teardown. A rejected move still consumes its time sample,
+    preventing a retry from reusing elapsed time accumulated before rejection.
+    """
+
+    def __init__(self, service, *, clock=None):
+        if type(service) is not SqliteAuthorizedMapPositionService:
+            raise TypeError("authorized map-position service required")
+        if clock is not None and type(clock) is not MonotonicMovementClock:
+            raise TypeError("MonotonicMovementClock required")
+        self.service = service
+        self.clock = clock if clock is not None else MonotonicMovementClock()
+
+    @staticmethod
+    def _key(character_id):
+        if type(character_id) is not int or not 1 <= character_id <= 2**63 - 1:
+            raise SessionError("invalid character")
+        return "character:" + str(character_id)
+
+    def prime(self, token, character_id):
+        """Authorize and read current position, then establish a fresh baseline."""
+        position = self.service.get_position(token, character_id)
+        key = self._key(character_id)
+        self.clock.forget(key)
+        self.clock.sample(key)
+        return position
+
+    def move(
+        self, token, character_id, request_id, expected_revision,
+        map_id, x, y, *, max_speed, epsilon=1e-6,
+    ):
+        """Persist a speed-validated move using only trusted monotonic time."""
+        key = self._key(character_id)
+        # Authorize before touching timing state; the mutation re-authorizes
+        # under its own BEGIN IMMEDIATE transaction to close revocation races.
+        self.service.get_position(token, character_id)
+        elapsed = self.clock.sample(key)
+        if elapsed is None:
+            raise MovementBaselineRequired(
+                "prime movement timing after map entry before moving"
+            )
+        return self.service.move_validated(
+            token, character_id, request_id, expected_revision,
+            map_id, x, y, max_speed=max_speed, elapsed_seconds=elapsed,
+            epsilon=epsilon,
+        )
+
+    def leave_map(self, token, character_id, request_id, expected_revision, map_id):
+        """Leave the current map and discard its timing baseline on success."""
+        result = self.service.leave_map(
+            token, character_id, request_id, expected_revision, map_id
+        )
+        self.clock.forget(self._key(character_id))
+        return result
+
+    def forget(self, character_id):
+        """Release one trusted timing baseline during disconnect/teardown."""
+        return self.clock.forget(self._key(character_id))
