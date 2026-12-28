@@ -134,6 +134,79 @@ class SessionTests(unittest.TestCase):
             if revoke_thread.is_alive():
                 revoke_thread.join(timeout=1.0)
 
+    def test_revoke_all_waits_for_inflight_character_ownership_check(self):
+        character_id = self.domain.create_character("alice", "Alice")["id"]
+        with self.domain.connection() as db:
+            account_id = db.execute(
+                "SELECT account_id FROM characters WHERE id=?", (character_id,)
+            ).fetchone()[0]
+        token = self.sessions.issue(account_id)
+        other_token = self.sessions.issue(account_id + 1000)
+
+        original_connect = self.domain.connect
+        connect_started = threading.Event()
+        release_connect = threading.Event()
+        revoke_started = threading.Event()
+        revoke_finished = threading.Event()
+        authorization_results = []
+        authorization_errors = []
+        revoked_counts = []
+
+        def blocked_connect():
+            connect_started.set()
+            if not release_connect.wait(timeout=2.0):
+                raise RuntimeError("test connection release timed out")
+            return original_connect()
+
+        self.domain.connect = blocked_connect
+
+        def authorize():
+            try:
+                authorization_results.append(
+                    self.sessions.require_character(token, character_id, self.domain)
+                )
+            except BaseException as exc:
+                authorization_errors.append(exc)
+
+        def revoke_all():
+            revoke_started.set()
+            revoked_counts.append(
+                self.sessions.revoke_all_for_account(account_id)
+            )
+            revoke_finished.set()
+
+        authorize_thread = threading.Thread(target=authorize)
+        revoke_thread = threading.Thread(target=revoke_all)
+        try:
+            authorize_thread.start()
+            self.assertTrue(connect_started.wait(timeout=1.0))
+            revoke_thread.start()
+            self.assertTrue(revoke_started.wait(timeout=1.0))
+
+            # Account-wide revocation must linearize after the in-flight
+            # ownership check because both operations share the manager lock.
+            self.assertFalse(revoke_finished.wait(timeout=0.05))
+            release_connect.set()
+            authorize_thread.join(timeout=2.0)
+            revoke_thread.join(timeout=2.0)
+
+            self.assertFalse(authorize_thread.is_alive())
+            self.assertFalse(revoke_thread.is_alive())
+            self.assertEqual(authorization_errors, [])
+            self.assertEqual(authorization_results, [character_id])
+            self.assertEqual(revoked_counts, [2])
+            self.assertTrue(revoke_finished.is_set())
+            with self.assertRaises(SessionError):
+                self.sessions.resolve(token)
+            with self.assertRaises(SessionError):
+                self.sessions.resolve(other_token)
+        finally:
+            release_connect.set()
+            if authorize_thread.is_alive():
+                authorize_thread.join(timeout=1.0)
+            if revoke_thread.is_alive():
+                revoke_thread.join(timeout=1.0)
+
     def test_expiry_revoke_and_purge(self):
         token = self.sessions.issue(1)
         self.assertEqual(self.sessions.resolve(token), 1)
