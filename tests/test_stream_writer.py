@@ -228,5 +228,28 @@ class StreamWriterTests(unittest.TestCase):
         self.assertEqual(observed, [b"immutable"])
 
 
+    def test_repeated_interruptions_after_partial_progress_keep_same_suffix(self):
+        calls = []
+        accepted = []
+
+        def send(view):
+            chunk = bytes(view)
+            calls.append(chunk)
+            if len(calls) == 1:
+                accepted.append(chunk[:2])
+                return 2
+            if len(calls) in (2, 3):
+                raise InterruptedError()
+            accepted.append(chunk)
+            return len(chunk)
+
+        self.assertEqual(write_all(send, b"abcdefgh", max_bytes=8), 8)
+        self.assertEqual(
+            calls,
+            [b"abcdefgh", b"cdefgh", b"cdefgh", b"cdefgh"],
+        )
+        self.assertEqual(b"".join(accepted), b"abcdefgh")
+
+
 if __name__ == "__main__":
     unittest.main()
