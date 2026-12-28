@@ -4,6 +4,7 @@ This coordinator deliberately accepts no client timestamp or elapsed interval.
 It is a local server-domain helper, not an AOW movement or wire contract.
 """
 import hashlib
+import threading
 
 from server.monotonic_movement_clock import (
     MonotonicMovementClock,
@@ -34,6 +35,9 @@ class AuthorizedMovementCoordinator:
             raise TypeError("MonotonicMovementClock required")
         self.service = service
         self.clock = clock if clock is not None else MonotonicMovementClock()
+        # Serialize coordinator operations with terminal shutdown. The clock's
+        # own lock protects samples, while this lock also covers durable writes.
+        self._lifecycle_lock = threading.RLock()
 
     @staticmethod
     def _key(token, character_id):
@@ -49,46 +53,47 @@ class AuthorizedMovementCoordinator:
 
     def prime(self, token, character_id):
         """Authorize and read current position, then establish a fresh baseline."""
-        position = self.service.get_position(token, character_id)
-        key = self._key(token, character_id)
-        self.clock.forget(key)
-        self.clock.sample(key)
-        return position
+        with self._lifecycle_lock:
+            position = self.service.get_position(token, character_id)
+            key = self._key(token, character_id)
+            self.clock.forget(key)
+            self.clock.sample(key)
+            return position
 
     def move(
         self, token, character_id, request_id, expected_revision,
         map_id, x, y, *, max_speed, epsilon=1e-6,
     ):
         """Persist a speed-validated move using only trusted monotonic time."""
-        key = self._key(token, character_id)
-        # Authorize before touching timing state; the mutation re-authorizes
-        # under its own BEGIN IMMEDIATE transaction to close revocation races.
-        self.service.get_position(token, character_id)
-        elapsed = self.clock.sample(key)
-        if elapsed is None:
-            raise MovementBaselineRequired(
-                "prime movement timing after map entry before moving"
+        with self._lifecycle_lock:
+            key = self._key(token, character_id)
+            # Authorize before touching timing state; the mutation re-authorizes
+            # under its own BEGIN IMMEDIATE transaction to close revocation races.
+            self.service.get_position(token, character_id)
+            elapsed = self.clock.sample(key)
+            if elapsed is None:
+                raise MovementBaselineRequired(
+                    "prime movement timing after map entry before moving"
+                )
+            return self.service.move_validated(
+                token, character_id, request_id, expected_revision,
+                map_id, x, y, max_speed=max_speed, elapsed_seconds=elapsed,
+                epsilon=epsilon,
             )
-        return self.service.move_validated(
-            token, character_id, request_id, expected_revision,
-            map_id, x, y, max_speed=max_speed, elapsed_seconds=elapsed,
-            epsilon=epsilon,
-        )
 
     def leave_map(self, token, character_id, request_id, expected_revision, map_id):
         """Leave the current map and discard its timing baseline on success.
 
-        Once terminal shutdown closes the clock, reject the operation before
-        changing durable map state. The host must still stop dispatching work
-        before close() to serialize shutdown with in-flight service calls.
+        The lifecycle lock serializes this durable write against close().
         """
-        if self.clock.closed:
-            raise MovementClockClosedError("movement clock is closed")
-        result = self.service.leave_map(
-            token, character_id, request_id, expected_revision, map_id
-        )
-        self.clock.forget(self._key(token, character_id))
-        return result
+        with self._lifecycle_lock:
+            if self.clock.closed:
+                raise MovementClockClosedError("movement clock is closed")
+            result = self.service.leave_map(
+                token, character_id, request_id, expected_revision, map_id
+            )
+            self.clock.forget(self._key(token, character_id))
+            return result
 
     def forget(self, token, character_id):
         """Release only this session's baseline, including after revocation.
@@ -96,13 +101,15 @@ class AuthorizedMovementCoordinator:
         The token is hashed before becoming a clock key and is never retained
         or exposed by the coordinator.
         """
-        return self.clock.forget(self._key(token, character_id))
+        with self._lifecycle_lock:
+            return self.clock.forget(self._key(token, character_id))
 
     def close(self):
-        """Permanently stop movement timing and release every retained baseline.
+        """Stop coordinator operations and release every retained baseline.
 
-        The host must stop dispatching movement work before calling close().
-        This is intended for terminal server shutdown, not ordinary disconnect;
-        per-session disconnects should continue to call forget().
+        close() waits for an operation already holding the lifecycle lock to
+        finish. Once it returns, later prime/move/leave calls are rejected by
+        the closed clock before any durable mutation can occur.
         """
-        return self.clock.close()
+        with self._lifecycle_lock:
+            return self.clock.close()
