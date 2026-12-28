@@ -3,6 +3,8 @@
 This coordinator deliberately accepts no client timestamp or elapsed interval.
 It is a local server-domain helper, not an AOW movement or wire contract.
 """
+import hashlib
+
 from server.monotonic_movement_clock import (
     MonotonicMovementClock,
 )
@@ -33,15 +35,21 @@ class AuthorizedMovementCoordinator:
         self.clock = clock if clock is not None else MonotonicMovementClock()
 
     @staticmethod
-    def _key(character_id):
+    def _key(token, character_id):
+        if type(token) is not str or not token or len(token) > 512:
+            raise SessionError("invalid session")
         if type(character_id) is not int or not 1 <= character_id <= 2**63 - 1:
             raise SessionError("invalid character")
-        return "character:" + str(character_id)
+        # Hash the bearer token so secrets are never retained in clock keys.
+        # Session scoping prevents an old disconnect from clearing a newer
+        # session's baseline for the same character.
+        token_key = hashlib.sha256(token.encode("utf-8")).hexdigest()
+        return "session:" + token_key + ":character:" + str(character_id)
 
     def prime(self, token, character_id):
         """Authorize and read current position, then establish a fresh baseline."""
         position = self.service.get_position(token, character_id)
-        key = self._key(character_id)
+        key = self._key(token, character_id)
         self.clock.forget(key)
         self.clock.sample(key)
         return position
@@ -51,7 +59,7 @@ class AuthorizedMovementCoordinator:
         map_id, x, y, *, max_speed, epsilon=1e-6,
     ):
         """Persist a speed-validated move using only trusted monotonic time."""
-        key = self._key(character_id)
+        key = self._key(token, character_id)
         # Authorize before touching timing state; the mutation re-authorizes
         # under its own BEGIN IMMEDIATE transaction to close revocation races.
         self.service.get_position(token, character_id)
@@ -71,9 +79,9 @@ class AuthorizedMovementCoordinator:
         result = self.service.leave_map(
             token, character_id, request_id, expected_revision, map_id
         )
-        self.clock.forget(self._key(character_id))
+        self.clock.forget(self._key(token, character_id))
         return result
 
     def forget(self, character_id):
         """Release one trusted timing baseline during disconnect/teardown."""
-        return self.clock.forget(self._key(character_id))
+        return self.clock.forget(self._key(token, character_id))
