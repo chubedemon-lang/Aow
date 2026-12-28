@@ -5,7 +5,6 @@ It is a local server-domain helper, not an AOW movement or wire contract.
 """
 from server.monotonic_movement_clock import (
     MonotonicMovementClock,
-    MovementClockError,
 )
 from server.sessions import SessionError
 from server.sqlite_authorized_map_position_service import (
