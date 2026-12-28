@@ -2,6 +2,7 @@
 import os
 import sqlite3
 import tempfile
+import threading
 import unittest
 
 from server.authorized_movement import (
@@ -176,6 +177,58 @@ class AuthorizedMovementCoordinatorTests(unittest.TestCase):
             MapPosition(7, Position(0, 0), 1),
         )
         self.assertEqual(self.movement_clock.active_count, 0)
+
+    def test_close_waits_for_in_flight_leave_before_terminal_shutdown(self):
+        self.coordinator.prime(self.owner, 101)
+        entered_service = threading.Event()
+        release_service = threading.Event()
+        close_finished = threading.Event()
+        errors = []
+        original_leave = self.service.leave_map
+
+        def blocked_leave(*args, **kwargs):
+            entered_service.set()
+            if not release_service.wait(timeout=5):
+                raise AssertionError("test did not release leave operation")
+            return original_leave(*args, **kwargs)
+
+        self.service.leave_map = blocked_leave
+
+        def leave_worker():
+            try:
+                self.coordinator.leave_map(
+                    self.owner, 101, "concurrent-leave", 1, 7
+                )
+            except BaseException as exc:
+                errors.append(exc)
+
+        def close_worker():
+            try:
+                self.coordinator.close()
+            except BaseException as exc:
+                errors.append(exc)
+            finally:
+                close_finished.set()
+
+        leave_thread = threading.Thread(target=leave_worker)
+        close_thread = threading.Thread(target=close_worker)
+        leave_thread.start()
+        self.assertTrue(entered_service.wait(timeout=5))
+        close_thread.start()
+
+        try:
+            self.assertFalse(close_finished.wait(timeout=0.05))
+        finally:
+            release_service.set()
+            leave_thread.join(timeout=5)
+            close_thread.join(timeout=5)
+
+        self.assertFalse(leave_thread.is_alive())
+        self.assertFalse(close_thread.is_alive())
+        self.assertEqual(errors, [])
+        self.assertTrue(self.movement_clock.closed)
+        self.assertEqual(self.movement_clock.active_count, 0)
+        self.assertIsNone(self.service.get_position(self.owner, 101).map_id)
 
 
 if __name__ == "__main__":
