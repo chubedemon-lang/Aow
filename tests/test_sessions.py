@@ -149,10 +149,11 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(self.sessions.purge_expired(), 1)
 
     def test_revoke_all_for_account_removes_only_that_accounts_sessions(self):
-        alice_active = self.sessions.issue(101)
         alice_expiring = self.sessions.issue(101)
+        self.now = 101.0
+        alice_active = self.sessions.issue(101)
         bob_active = self.sessions.issue(202)
-        self.now = 110.0  # Alice's second token is expired but not yet purged.
+        self.now = 110.0  # Only Alice's first token has expired; it is not yet purged.
 
         self.assertEqual(self.sessions.revoke_all_for_account(101), 2)
         self.assertEqual(self.sessions.revoke_all_for_account(101), 0)
