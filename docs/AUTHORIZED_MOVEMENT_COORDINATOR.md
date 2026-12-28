@@ -34,10 +34,12 @@ pass client timestamps or elapsed intervals into the underlying service.
 
 ## Terminal shutdown
 
-After the host stops accepting and dispatching movement operations, call
-`close()` on the coordinator during terminal server shutdown. It delegates
-to the monotonic clock's terminal close operation, releases all retained
-session baselines, and prevents later samples from silently establishing new
-state. It returns the number of baselines removed. The operation is
-idempotent. Ordinary disconnect must still use `forget(token, character_id)`
-so one session cannot clear another session's baseline.
+Call `close()` when terminal shutdown begins. The coordinator's lifecycle
+lock serializes `close()` against `prime()`, `move()`, `leave_map()`, and
+`forget()`: shutdown waits for an operation already in progress, then closes
+the monotonic clock and releases all retained session baselines. Once
+`close()` returns, later mutating coordinator operations fail before making
+durable changes. The operation is idempotent and returns the number of
+baselines removed. Ordinary disconnect should still use
+`forget(token, character_id)` so one session cannot clear another session's
+baseline.
