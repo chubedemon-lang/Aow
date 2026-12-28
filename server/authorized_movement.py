@@ -82,6 +82,10 @@ class AuthorizedMovementCoordinator:
         self.clock.forget(self._key(token, character_id))
         return result
 
-    def forget(self, character_id):
-        """Release one trusted timing baseline during disconnect/teardown."""
+    def forget(self, token, character_id):
+        """Release only this session's baseline, including after revocation.
+
+        The token is hashed before becoming a clock key and is never retained
+        or exposed by the coordinator.
+        """
         return self.clock.forget(self._key(token, character_id))
