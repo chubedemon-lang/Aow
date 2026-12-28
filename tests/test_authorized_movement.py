@@ -234,5 +234,68 @@ class AuthorizedMovementCoordinatorTests(unittest.TestCase):
         self.assertIsNone(self.service.get_position(self.owner, 101).map_id)
 
 
+    def test_close_waits_for_in_flight_move_before_terminal_shutdown(self):
+        self.coordinator.prime(self.owner, 101)
+        entered_service = threading.Event()
+        release_service = threading.Event()
+        close_attempted = threading.Event()
+        close_finished = threading.Event()
+        errors = []
+        results = []
+        original_move = self.service.move_validated
+
+        def blocked_move(*args, **kwargs):
+            entered_service.set()
+            if not release_service.wait(timeout=5):
+                raise AssertionError("test did not release move operation")
+            return original_move(*args, **kwargs)
+
+        self.service.move_validated = blocked_move
+
+        def move_worker():
+            try:
+                results.append(self.coordinator.move(
+                    self.owner, 101, "concurrent-move", 1, 7, 1, 0,
+                    max_speed=1,
+                ))
+            except BaseException as exc:
+                errors.append(exc)
+
+        def close_worker():
+            close_attempted.set()
+            try:
+                self.coordinator.close()
+            except BaseException as exc:
+                errors.append(exc)
+            finally:
+                close_finished.set()
+
+        move_thread = threading.Thread(target=move_worker)
+        close_thread = threading.Thread(target=close_worker)
+        move_thread.start()
+        self.assertTrue(entered_service.wait(timeout=5))
+        close_thread.start()
+        self.assertTrue(close_attempted.wait(timeout=5))
+
+        try:
+            self.assertFalse(close_finished.wait(timeout=0.05))
+        finally:
+            release_service.set()
+            move_thread.join(timeout=5)
+            close_thread.join(timeout=5)
+
+        self.assertFalse(move_thread.is_alive())
+        self.assertFalse(close_thread.is_alive())
+        self.assertEqual(errors, [])
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0].snapshot, MapPosition(7, Position(1, 0), 2))
+        self.assertTrue(self.movement_clock.closed)
+        self.assertEqual(self.movement_clock.active_count, 0)
+        self.assertEqual(
+            self.service.get_position(self.owner, 101),
+            MapPosition(7, Position(1, 0), 2),
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
