@@ -31,3 +31,13 @@ coordinate units and speed limit are caller-defined. It does not establish AOW
 movement units, map identifiers, packet fields, framing, handshake, login, or
 compatibility with the unchanged APK. No network route is registered. Do not
 pass client timestamps or elapsed intervals into the underlying service.
+
+## Terminal shutdown
+
+After the host stops accepting and dispatching movement operations, call
+`close()` on the coordinator during terminal server shutdown. It delegates
+to the monotonic clock's terminal close operation, releases all retained
+session baselines, and prevents later samples from silently establishing new
+state. It returns the number of baselines removed. The operation is
+idempotent. Ordinary disconnect must still use `forget(token, character_id)`
+so one session cannot clear another session's baseline.
