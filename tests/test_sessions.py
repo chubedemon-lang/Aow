@@ -98,9 +98,7 @@ class SessionTests(unittest.TestCase):
         def authorize():
             try:
                 results.append(
-                    self.sessions.require_character(
-                        token, character_id, self.domain
-                    )
+                    self.sessions.require_character(token, character_id, self.domain)
                 )
             except BaseException as exc:
                 errors.append(exc)
@@ -117,10 +115,6 @@ class SessionTests(unittest.TestCase):
             self.assertTrue(connect_started.wait(timeout=1.0))
             revoke_thread.start()
             self.assertTrue(revoke_started.wait(timeout=1.0))
-
-            # Revocation must not complete in the middle of the ownership
-            # check; it linearizes immediately after that check releases the
-            # session lock.
             self.assertFalse(revoke_finished.wait(timeout=0.05))
             release_connect.set()
             authorize_thread.join(timeout=2.0)
@@ -154,6 +148,28 @@ class SessionTests(unittest.TestCase):
         self.now = 121.0
         self.assertEqual(self.sessions.purge_expired(), 1)
 
+    def test_revoke_all_for_account_removes_only_that_accounts_sessions(self):
+        alice_active = self.sessions.issue(101)
+        alice_expiring = self.sessions.issue(101)
+        bob_active = self.sessions.issue(202)
+        self.now = 110.0  # Alice's second token is expired but not yet purged.
+
+        self.assertEqual(self.sessions.revoke_all_for_account(101), 2)
+        self.assertEqual(self.sessions.revoke_all_for_account(101), 0)
+        with self.assertRaises(SessionError):
+            self.sessions.resolve(alice_active)
+        with self.assertRaises(SessionError):
+            self.sessions.resolve(alice_expiring)
+        self.assertEqual(self.sessions.resolve(bob_active), 202)
+
+    def test_revoke_all_for_account_rejects_invalid_ids_without_mutation(self):
+        token = self.sessions.issue(303)
+        for account_id in (True, 0, -1, "303", 1.0):
+            with self.subTest(account_id=account_id):
+                with self.assertRaisesRegex(ValueError, "invalid account id"):
+                    self.sessions.revoke_all_for_account(account_id)
+        self.assertEqual(self.sessions.resolve(token), 303)
+
     def test_input_validation(self):
         for value in (True, 0, -1, "1"):
             with self.assertRaises(ValueError):
@@ -173,7 +189,6 @@ class SessionTests(unittest.TestCase):
 
         with self.assertRaises(SessionError):
             self.sessions.resolve(hostile)
-        # Revoke preserves its historical no-op behavior for invalid tokens.
         self.sessions.revoke(hostile)
         self.assertEqual(self.sessions.resolve(token), 9)
 
@@ -228,22 +243,14 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(self.sessions.resolve(token), 8)
 
     def test_unrepresentable_expiry_does_not_issue_a_token(self):
-        manager = SessionManager(
-            ttl_seconds=10 ** 400,
-            clock=lambda: 1.0,
-        )
+        manager = SessionManager(ttl_seconds=10 ** 400, clock=lambda: 1.0)
         with self.assertRaisesRegex(SessionError, "expiry is not representable"):
             manager.issue(9)
         self.assertEqual(manager._sessions, {})
 
     def test_float_precision_cannot_create_an_immediately_expired_session(self):
-        manager = SessionManager(
-            ttl_seconds=10,
-            clock=lambda: 1e308,
-        )
-        with self.assertRaisesRegex(
-            SessionError, "expiry does not advance the clock"
-        ):
+        manager = SessionManager(ttl_seconds=10, clock=lambda: 1e308)
+        with self.assertRaisesRegex(SessionError, "expiry does not advance the clock"):
             manager.issue(9)
         self.assertEqual(manager._sessions, {})
 
