@@ -11,6 +11,7 @@ from server.authorized_movement import (
 from server.monotonic_movement_clock import MonotonicMovementClock
 from server.movement_validation import MovementError
 from server.sessions import SessionError
+from server.sqlite_map_position_store import MapPositionStoreError
 from server.sqlite_authorized_map_position_service import (
     SqliteAuthorizedMapPositionService,
 )
@@ -116,7 +117,7 @@ class AuthorizedMovementCoordinatorTests(unittest.TestCase):
 
     def test_failed_leave_preserves_baseline(self):
         self.coordinator.prime(self.owner, 101)
-        with self.assertRaises(Exception):
+        with self.assertRaises(MapPositionStoreError):
             self.coordinator.leave_map(
                 self.owner, 101, "wrong-map", 1, 99
             )
