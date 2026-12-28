@@ -14,7 +14,10 @@ client-supplied elapsed interval.
 3. A rejected move consumes its elapsed-time sample. A caller cannot accumulate
    extra movement allowance by repeatedly submitting rejected coordinates.
 4. After a successful leave, the baseline is discarded. On disconnect or
-   terminal session teardown, call `forget(character_id)`.
+   terminal session teardown, call `forget(token, character_id)` with the
+   disconnecting session's token. The clock key uses a SHA-256 digest of that
+   token plus the character ID; raw bearer tokens are not retained. This keeps
+   stale connection cleanup from deleting a replacement session's baseline.
 
 A move without a baseline raises `MovementBaselineRequired` and does not mutate
 map position. The timing map is process-local; after process restart, each
