@@ -8,7 +8,10 @@ from server.authorized_movement import (
     AuthorizedMovementCoordinator,
     MovementBaselineRequired,
 )
-from server.monotonic_movement_clock import (\n    MonotonicMovementClock,\n    MovementClockClosedError,\n)
+from server.monotonic_movement_clock import (
+    MonotonicMovementClock,
+    MovementClockClosedError,
+)
 from server.movement_validation import MovementError
 from server.sessions import SessionError
 from server.sqlite_map_position_store import MapPositionStoreError
