@@ -119,6 +119,24 @@ class SessionManager:
         with self._lock:
             self._sessions.pop(token, None)
 
+    def revoke_all_for_account(self, account_id):
+        """Revoke every process-local session for one account, including expired rows.
+
+        The operation is atomic with resolve(), require_character(), issue() and
+        single-token revoke() because all use the same manager lock. Returns the
+        number of removed records; repeating it is a no-op returning zero.
+        """
+        if type(account_id) is not int or account_id < 1:
+            raise ValueError("invalid account id")
+        with self._lock:
+            tokens = [
+                token for token, (owner_id, _) in self._sessions.items()
+                if owner_id == account_id
+            ]
+            for token in tokens:
+                del self._sessions[token]
+            return len(tokens)
+
     def purge_expired(self):
         with self._lock:
             now = self._now()

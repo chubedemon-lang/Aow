@@ -9,7 +9,8 @@ server/sessions.py implements a local-only session primitive:
 - Tokens are generated using secrets.token_urlsafe(32); never log or commit tokens.
 - A session maps to an internal account ID and expires according to a monotonic clock. The process-local manager rejects non-built-in, negative, non-finite, failing, or backwards-moving clock readings; a clock rollback cannot extend a session's lifetime or purge records early.
 - require_character checks ownership in SQLite before permitting future character actions.
-- The short-lived ownership-check connection is explicitly closed on both success and rejection. A sqlite3.Connection context manager alone only commits or rolls back; it does not close the connection.
+- The short-lived ownership-check connection is explicitly closed on both success and rejection. A sqlite3.Connection context manager alone only commits or rolls back; it does not close the underlying database connection.
+- revoke_all_for_account atomically removes every process-local token for one account, including expired records not yet purged. It shares the manager lock with issuance, resolution, ownership checks and single-token revocation, and returns the number removed.
 - Sessions are process-local and disappear on restart.
 - No password verification, login HTTP route, real client handshake, transport framing, or AOW packet IDs are implemented.
 
