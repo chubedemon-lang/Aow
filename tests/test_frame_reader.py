@@ -335,5 +335,29 @@ class CallbackFrameReaderTests(unittest.TestCase):
                 self.assertEqual(reader.available, 0)
 
 
+    def test_probe_exception_preserves_input_and_allows_retry(self):
+        calls = []
+
+        def flaky_probe(prefix):
+            calls.append(prefix)
+            if len(calls) == 1:
+                raise RuntimeError("synthetic transient probe failure")
+            return prefix[0] + 1
+
+        reader = CallbackFrameReader(flaky_probe, max_probe_bytes=1)
+        reader.feed(b"\x01A")
+
+        with self.assertRaisesRegex(RuntimeError, "synthetic transient probe failure"):
+            reader.read_frame()
+
+        self.assertEqual(reader.available, 2)
+        self.assertEqual(calls, [b"\x01"])
+
+        # The finally-reset reentrancy guard permits a deterministic retry.
+        self.assertEqual(reader.read_frame(), b"\x01A")
+        self.assertEqual(reader.available, 0)
+        self.assertEqual(calls, [b"\x01", b"\x01"])
+
+
 if __name__ == "__main__":
     unittest.main()
