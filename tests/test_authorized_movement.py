@@ -148,9 +148,6 @@ class AuthorizedMovementCoordinatorTests(unittest.TestCase):
         self.assertEqual(result.snapshot.position, Position(1, 0))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
     def test_close_releases_all_baselines_and_is_terminal(self):
         self.coordinator.prime(self.owner, 101)
         replacement = self.service.sessions.issue(1)
@@ -165,3 +162,7 @@ if __name__ == "__main__":
         with self.assertRaises(MovementClockClosedError):
             self.coordinator.prime(self.owner, 101)
         self.assertEqual(self.movement_clock.active_count, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
