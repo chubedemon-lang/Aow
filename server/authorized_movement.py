@@ -38,6 +38,12 @@ class AuthorizedMovementCoordinator:
         # Serialize coordinator operations with terminal shutdown. The clock's
         # own lock protects samples, while this lock also covers durable writes.
         self._lifecycle_lock = threading.RLock()
+        self._closed = False
+
+    def _ensure_open(self):
+        """Reject work before consulting services after terminal shutdown."""
+        if self._closed:
+            raise MovementClockClosedError("movement coordinator is closed")
 
     @staticmethod
     def _key(token, character_id):
@@ -54,6 +60,7 @@ class AuthorizedMovementCoordinator:
     def prime(self, token, character_id):
         """Authorize and read current position, then establish a fresh baseline."""
         with self._lifecycle_lock:
+            self._ensure_open()
             position = self.service.get_position(token, character_id)
             key = self._key(token, character_id)
             self.clock.forget(key)
@@ -66,6 +73,7 @@ class AuthorizedMovementCoordinator:
     ):
         """Persist a speed-validated move using only trusted monotonic time."""
         with self._lifecycle_lock:
+            self._ensure_open()
             key = self._key(token, character_id)
             # Authorize before touching timing state; the mutation re-authorizes
             # under its own BEGIN IMMEDIATE transaction to close revocation races.
@@ -87,6 +95,7 @@ class AuthorizedMovementCoordinator:
         The lifecycle lock serializes this durable write against close().
         """
         with self._lifecycle_lock:
+            self._ensure_open()
             if self.clock.closed:
                 raise MovementClockClosedError("movement clock is closed")
             result = self.service.leave_map(
@@ -112,4 +121,7 @@ class AuthorizedMovementCoordinator:
         the closed clock before any durable mutation can occur.
         """
         with self._lifecycle_lock:
+            if self._closed:
+                return 0
+            self._closed = True
             return self.clock.close()
