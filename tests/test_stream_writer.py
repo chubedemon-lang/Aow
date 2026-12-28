@@ -196,5 +196,37 @@ class StreamWriterTests(unittest.TestCase):
         self.assertEqual(b"".join(accepted), b"abc")
 
 
+    def test_interrupted_retry_after_partial_progress_resumes_at_suffix(self):
+        calls = []
+        accepted = []
+
+        def send(view):
+            calls.append(bytes(view))
+            if len(calls) == 1:
+                accepted.append(bytes(view[:2]))
+                return 2
+            if len(calls) == 2:
+                raise InterruptedError()
+            accepted.append(bytes(view))
+            return len(view)
+
+        self.assertEqual(write_all(send, b"abcdef", max_bytes=6), 6)
+        self.assertEqual(calls, [b"abcdef", b"cdef", b"cdef"])
+        self.assertEqual(b"".join(accepted), b"abcdef")
+
+    def test_send_receives_read_only_views(self):
+        observed = []
+
+        def send(view):
+            self.assertTrue(view.readonly)
+            with self.assertRaises(TypeError):
+                view[0] = 0
+            observed.append(bytes(view))
+            return len(view)
+
+        self.assertEqual(write_all(send, b"immutable", max_bytes=9), 9)
+        self.assertEqual(observed, [b"immutable"])
+
+
 if __name__ == "__main__":
     unittest.main()
