@@ -125,9 +125,24 @@ class AuthorizedMovementCoordinatorTests(unittest.TestCase):
 
     def test_forget_is_idempotent(self):
         self.coordinator.prime(self.owner, 101)
-        self.assertTrue(self.coordinator.forget(101))
-        self.assertFalse(self.coordinator.forget(101))
+        self.assertTrue(self.coordinator.forget(self.owner, 101))
+        self.assertFalse(self.coordinator.forget(self.owner, 101))
         self.assertEqual(self.movement_clock.active_count, 0)
+
+    def test_stale_session_cleanup_does_not_clear_replacement_baseline(self):
+        self.coordinator.prime(self.owner, 101)
+        replacement = self.service.sessions.issue(1)
+        self.coordinator.prime(replacement, 101)
+
+        self.assertEqual(self.movement_clock.active_count, 2)
+        self.assertTrue(self.coordinator.forget(self.owner, 101))
+        self.assertEqual(self.movement_clock.active_count, 1)
+
+        result = self.coordinator.move(
+            replacement, 101, "replacement-move", 1, 7, 1, 0,
+            max_speed=1,
+        )
+        self.assertEqual(result.snapshot.position, Position(1, 0))
 
 
 if __name__ == "__main__":
