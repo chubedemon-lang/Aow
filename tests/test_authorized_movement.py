@@ -8,7 +8,10 @@ from server.authorized_movement import (
     AuthorizedMovementCoordinator,
     MovementBaselineRequired,
 )
-from server.monotonic_movement_clock import MonotonicMovementClock
+from server.monotonic_movement_clock import (
+    MonotonicMovementClock,
+    MovementClockClosedError,
+)
 from server.movement_validation import MovementError
 from server.sessions import SessionError
 from server.sqlite_map_position_store import MapPositionStoreError
@@ -143,6 +146,22 @@ class AuthorizedMovementCoordinatorTests(unittest.TestCase):
             max_speed=1,
         )
         self.assertEqual(result.snapshot.position, Position(1, 0))
+
+
+    def test_close_releases_all_baselines_and_is_terminal(self):
+        self.coordinator.prime(self.owner, 101)
+        replacement = self.service.sessions.issue(1)
+        self.coordinator.prime(replacement, 101)
+        self.assertEqual(self.movement_clock.active_count, 2)
+
+        self.assertEqual(self.coordinator.close(), 2)
+        self.assertEqual(self.movement_clock.active_count, 0)
+        self.assertTrue(self.movement_clock.closed)
+        self.assertEqual(self.coordinator.close(), 0)
+
+        with self.assertRaises(MovementClockClosedError):
+            self.coordinator.prime(self.owner, 101)
+        self.assertEqual(self.movement_clock.active_count, 0)
 
 
 if __name__ == "__main__":
