@@ -89,3 +89,12 @@ class AuthorizedMovementCoordinator:
         or exposed by the coordinator.
         """
         return self.clock.forget(self._key(token, character_id))
+
+    def close(self):
+        """Permanently stop movement timing and release every retained baseline.
+
+        The host must stop dispatching movement work before calling close().
+        This is intended for terminal server shutdown, not ordinary disconnect;
+        per-session disconnects should continue to call forget().
+        """
+        return self.clock.close()
