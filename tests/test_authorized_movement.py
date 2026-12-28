@@ -147,7 +147,6 @@ class AuthorizedMovementCoordinatorTests(unittest.TestCase):
         )
         self.assertEqual(result.snapshot.position, Position(1, 0))
 
-
     def test_close_releases_all_baselines_and_is_terminal(self):
         self.coordinator.prime(self.owner, 101)
         replacement = self.service.sessions.issue(1)
@@ -161,6 +160,21 @@ class AuthorizedMovementCoordinatorTests(unittest.TestCase):
 
         with self.assertRaises(MovementClockClosedError):
             self.coordinator.prime(self.owner, 101)
+        self.assertEqual(self.movement_clock.active_count, 0)
+
+    def test_leave_after_close_does_not_mutate_durable_map_state(self):
+        self.coordinator.prime(self.owner, 101)
+        self.coordinator.close()
+
+        with self.assertRaises(MovementClockClosedError):
+            self.coordinator.leave_map(
+                self.owner, 101, "leave-after-close", 1, 7
+            )
+
+        self.assertEqual(
+            self.service.get_position(self.owner, 101),
+            MapPosition(7, Position(0, 0), 1),
+        )
         self.assertEqual(self.movement_clock.active_count, 0)
 
 
