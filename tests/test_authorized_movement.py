@@ -182,6 +182,7 @@ class AuthorizedMovementCoordinatorTests(unittest.TestCase):
         self.coordinator.prime(self.owner, 101)
         entered_service = threading.Event()
         release_service = threading.Event()
+        close_attempted = threading.Event()
         close_finished = threading.Event()
         errors = []
         original_leave = self.service.leave_map
@@ -203,6 +204,7 @@ class AuthorizedMovementCoordinatorTests(unittest.TestCase):
                 errors.append(exc)
 
         def close_worker():
+            close_attempted.set()
             try:
                 self.coordinator.close()
             except BaseException as exc:
@@ -215,6 +217,7 @@ class AuthorizedMovementCoordinatorTests(unittest.TestCase):
         leave_thread.start()
         self.assertTrue(entered_service.wait(timeout=5))
         close_thread.start()
+        self.assertTrue(close_attempted.wait(timeout=5))
 
         try:
             self.assertFalse(close_finished.wait(timeout=0.05))
