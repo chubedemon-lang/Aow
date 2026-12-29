@@ -655,5 +655,73 @@ class SqliteAuthRateLimiterTests(unittest.TestCase):
             self.limiter.purge_expired_in_transaction()
         self.assertFalse(self.db.in_transaction)
 
+
+    def test_purge_expired_in_deferred_transaction_waits_for_writer_before_clock(self):
+        self.limiter.record_failure("alice")
+        blocker = sqlite3.connect(self.path, timeout=10, isolation_level=None)
+        self.addCleanup(blocker.close)
+        ready = threading.Event()
+        proceed = threading.Event()
+        update_started = threading.Event()
+        clock_called = threading.Event()
+        errors = []
+        removed = []
+
+        def worker():
+            connection = sqlite3.connect(
+                self.path, timeout=10, isolation_level=None
+            )
+            try:
+                def clock():
+                    clock_called.set()
+                    return self.now[0]
+
+                limiter = SqliteAuthRateLimiter(
+                    connection, self.secret, clock=clock
+                )
+                connection.set_trace_callback(
+                    lambda statement: update_started.set()
+                    if statement.strip().upper().startswith(
+                        "UPDATE AUTH_ATTEMPT_LIMITS SET ATTEMPT_COUNT = ATTEMPT_COUNT WHERE 0"
+                    ) else None
+                )
+                ready.set()
+                if not proceed.wait(timeout=5):
+                    raise TimeoutError("test writer was not released")
+                connection.execute("BEGIN")
+                removed.append(limiter.purge_expired_in_transaction())
+                connection.commit()
+            except BaseException as exc:
+                errors.append(exc)
+                if connection.in_transaction:
+                    connection.rollback()
+            finally:
+                connection.close()
+
+        thread = threading.Thread(target=worker)
+        thread.start()
+        self.assertTrue(ready.wait(timeout=5))
+        blocker.execute("BEGIN IMMEDIATE")
+        proceed.set()
+        try:
+            self.assertTrue(update_started.wait(timeout=5))
+            # The deferred transaction must obtain the writer reservation
+            # before sampling the clock; otherwise it would use stale time.
+            self.assertFalse(clock_called.wait(timeout=0.1))
+            self.now[0] += 60
+        finally:
+            blocker.commit()
+            thread.join(timeout=10)
+
+        self.assertFalse(thread.is_alive(), "deferred cleanup did not finish")
+        self.assertEqual(errors, [])
+        self.assertEqual(removed, [1])
+        self.assertTrue(clock_called.is_set())
+        self.assertEqual(
+            self.db.execute("SELECT count(*) FROM auth_attempt_limits").fetchone()[0],
+            0,
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
