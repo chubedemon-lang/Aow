@@ -3,7 +3,6 @@
 These tests cover local synthetic SQLite persistence only; they are not APK
 login, packet, or compatibility tests.
 """
-import math
 import os
 import sqlite3
 import tempfile
@@ -95,11 +94,14 @@ class SqliteSessionIntegrityAuditTests(unittest.TestCase):
             1,
         )
 
-    def test_integrity_rejects_non_finite_expiry_and_preserves_row(self):
+    def test_integrity_rejects_non_finite_and_non_numeric_expiry(self):
         cases = (
             (105, float("inf")),
             (106, float("-inf")),
-            (107, float("nan")),
+            # SQLite binds float('nan') as SQL NULL, which the NOT NULL
+            # constraint correctly rejects before an audit can inspect it.
+            # Persist text instead to exercise the audit's strict type check.
+            (107, "NaN"),
         )
         # Corrupt-row fixtures intentionally bypass the table CHECK constraint;
         # production connections must keep this pragma disabled.
@@ -122,11 +124,7 @@ class SqliteSessionIntegrityAuditTests(unittest.TestCase):
                         "SELECT expires_at FROM durable_sessions WHERE token_hash=?",
                         (digest,),
                     ).fetchone()[0]
-                    if math.isnan(expiry):
-                        # SQLite normalizes bound NaN values to SQL NULL.
-                        self.assertIsNone(stored_expiry)
-                    else:
-                        self.assertEqual(stored_expiry, expiry)
+                    self.assertEqual(stored_expiry, expiry)
         finally:
             self.db.execute("PRAGMA ignore_check_constraints = OFF")
 
