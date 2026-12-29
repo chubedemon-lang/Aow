@@ -34,6 +34,13 @@ class HostileText(str):
         raise AssertionError("custom strip hook must not run")
 
 
+class HostileStatus(str):
+    """A status subclass whose equality hook must never execute."""
+
+    def __eq__(self, other):
+        raise AssertionError("custom status equality hook must not run")
+
+
 class SqliteAccountAuthServiceTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -113,6 +120,21 @@ class SqliteAccountAuthServiceTests(unittest.TestCase):
             0,
         )
         self.assertFalse(self.db.in_transaction)
+
+    def test_account_status_rejects_string_subclasses_before_equality_hooks(self):
+        for status in (HostileStatus("disabled"), HostileStatus("active"), None, True):
+            with self.subTest(status_type=type(status).__name__):
+                with self.assertRaisesRegex(ValueError, "invalid account status"):
+                    self.service._set_account_status(1, status)
+                self.assertFalse(self.db.in_transaction)
+                self.assertEqual(
+                    self.db.execute("SELECT count(*) FROM account_status").fetchone()[0],
+                    0,
+                )
+                self.assertEqual(
+                    self.db.execute("SELECT count(*) FROM durable_sessions").fetchone()[0],
+                    0,
+                )
 
     def test_disabling_unknown_account_rolls_back_without_side_effects(self):
         with self.assertRaisesRegex(KeyError, "account not found"):
