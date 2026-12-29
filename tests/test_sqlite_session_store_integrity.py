@@ -3,6 +3,7 @@
 These tests cover local synthetic SQLite persistence only; they are not APK
 login, packet, or compatibility tests.
 """
+import math
 import os
 import sqlite3
 import tempfile
@@ -45,8 +46,6 @@ class SqliteSessionIntegrityAuditTests(unittest.TestCase):
             ).fetchone()[0],
             2,
         )
-        # The audit is observational; expiry enforcement remains the resolver's
-        # and explicit purge operation's responsibility.
         with self.assertRaisesRegex(SessionError, "expired"):
             self.store.resolve(expired)
         self.assertEqual(self.store.resolve(active), 102)
@@ -96,24 +95,29 @@ class SqliteSessionIntegrityAuditTests(unittest.TestCase):
             1,
         )
 
-
     def test_integrity_rejects_non_finite_expiry_and_preserves_row(self):
-        token = self.store.issue(105)
-        digest = self.store._digest(token)
-        self.db.execute(
-            "UPDATE durable_sessions SET expires_at=? WHERE token_hash=?",
-            (float("inf"), digest),
-        )
+        for account_id, expiry in (
+            (105, float("inf")),
+            (106, float("-inf")),
+            (107, float("nan")),
+        ):
+            token = self.store.issue(account_id)
+            digest = self.store._digest(token)
+            self.db.execute(
+                "UPDATE durable_sessions SET expires_at=? WHERE token_hash=?",
+                (expiry, digest),
+            )
 
-        with self.assertRaisesRegex(SessionError, "invalid session"):
-            self.store.verify_integrity()
+            with self.subTest(expiry=repr(expiry)):
+                with self.assertRaisesRegex(SessionError, "invalid session"):
+                    self.store.verify_integrity()
 
-        self.assertFalse(self.db.in_transaction)
-        stored_expiry = self.db.execute(
-            "SELECT expires_at FROM durable_sessions WHERE token_hash=?",
-            (digest,),
-        ).fetchone()[0]
-        self.assertTrue(stored_expiry == float("inf"))
+                self.assertFalse(self.db.in_transaction)
+                stored_expiry = self.db.execute(
+                    "SELECT expires_at FROM durable_sessions WHERE token_hash=?",
+                    (digest,),
+                ).fetchone()[0]
+                self.assertFalse(math.isfinite(stored_expiry))
 
 
 if __name__ == "__main__":
