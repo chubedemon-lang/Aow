@@ -42,6 +42,9 @@ def valid_summary(**overrides):
         "wire_bytes": 3,
         "header_bytes": 1,
         "payload_bytes": 2,
+        "length_bytes": 1,
+        "byteorder": "big",
+        "includes_header": False,
         "payload_sizes": (2,),
         "payload_sha256": ("c" * 64,),
         "frame_spans": ((0, 1, 3),),
@@ -66,6 +69,9 @@ class OfflineFrameAuditTests(unittest.TestCase):
         self.assertEqual(result.wire_bytes, len(wire))
         self.assertEqual(result.header_bytes, 4)
         self.assertEqual(result.payload_bytes, 9)
+        self.assertEqual(result.length_bytes, 2)
+        self.assertEqual(result.byteorder, "big")
+        self.assertFalse(result.includes_header)
         self.assertEqual(result.payload_sizes, (5, 4))
         self.assertEqual(result.frame_spans, ((0, 2, 7), (7, 9, 13)))
         self.assertEqual(
@@ -88,6 +94,9 @@ class OfflineFrameAuditTests(unittest.TestCase):
         self.assertEqual(result.header_bytes, 6)
         self.assertEqual(result.payload_bytes, 3)
         self.assertEqual(result.wire_bytes, 9)
+        self.assertEqual(result.length_bytes, 2)
+        self.assertEqual(result.byteorder, "little")
+        self.assertTrue(result.includes_header)
         self.assertEqual(result.payload_sizes, (0, 1, 2))
         self.assertEqual(
             result.frame_spans,
@@ -246,6 +255,20 @@ class OfflineFrameAuditTests(unittest.TestCase):
                 payload_sha256=("c" * 64, "d" * 64),
                 frame_spans=((0, 1, 2), (2, 4, 6)),
             )
+
+    def test_public_summary_requires_header_span_to_match_declared_spec(self):
+        with self.assertRaisesRegex(ValueError, "does not match length_bytes"):
+            valid_summary(length_bytes=2)
+
+    def test_public_summary_rejects_invalid_framing_configuration(self):
+        for field, value in (
+            ("length_bytes", True),
+            ("length_bytes", 3),
+            ("byteorder", "native"),
+            ("includes_header", 1),
+        ):
+            with self.subTest(field=field, value=value), self.assertRaises(ValueError):
+                valid_summary(**{field: value})
 
     def test_public_summary_is_deeply_immutable(self):
         from dataclasses import FrozenInstanceError
