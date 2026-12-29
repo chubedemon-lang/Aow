@@ -224,7 +224,9 @@ class SqliteAccountAuthService:
         self._require_idle_connection()
         if type(account_id) is not int or not 1 <= account_id <= 2**63 - 1:
             raise ValueError("invalid account id")
-        if status not in ("active", "disabled"):
+        # Account status is an internal security control. Reject subclasses
+        # before tuple membership can invoke caller-defined equality hooks.
+        if type(status) is not str or status not in ("active", "disabled"):
             raise ValueError("invalid account status")
 
         self.db.execute("BEGIN IMMEDIATE")
