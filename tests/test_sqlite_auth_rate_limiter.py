@@ -572,12 +572,14 @@ class SqliteAuthRateLimiterTests(unittest.TestCase):
         limiter.record_failure("expired-window")
         self.now[0] = 1_001.0
         limiter.record_failure("active-window")
-        self.now[0] = 1_000.0
-        limiter.record_failure("expired-lockout")
-        limiter.record_failure("expired-lockout")
         self.now[0] = 1_031.0
         limiter.record_failure("active-lockout")
         limiter.record_failure("active-lockout")
+        # Create the expired lockout last so the next record_failure does not
+        # eagerly prune it before the explicit maintenance operation is tested.
+        self.now[0] = 1_000.0
+        limiter.record_failure("expired-lockout")
+        limiter.record_failure("expired-lockout")
 
         digests = {
             name: limiter._principal_digest(name)
