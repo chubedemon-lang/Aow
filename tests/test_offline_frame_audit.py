@@ -245,7 +245,7 @@ class OfflineFrameAuditTests(unittest.TestCase):
             valid_summary(frame_spans=((False, 1, 3),))
 
     def test_public_summary_requires_consistent_header_width(self):
-        with self.assertRaisesRegex(ValueError, "header widths"):
+        with self.assertRaisesRegex(ValueError, "does not match length_bytes"):
             valid_summary(
                 frame_count=2,
                 wire_bytes=6,
