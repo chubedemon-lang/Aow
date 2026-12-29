@@ -128,6 +128,32 @@ class SqliteSessionIntegrityAuditTests(unittest.TestCase):
         finally:
             self.db.execute("PRAGMA ignore_check_constraints = OFF")
 
+    def test_integrity_rejects_malformed_token_digest_and_preserves_row(self):
+        token = self.store.issue(108)
+        digest = self.store._digest(token)
+        malformed_digest = b"x" * 31
+
+        # Create an impossible-under-normal-schema fixture on this test
+        # connection only. The production schema and default enforcement
+        # remain unchanged.
+        self.db.execute("PRAGMA ignore_check_constraints = ON")
+        try:
+            self.db.execute(
+                "UPDATE durable_sessions SET token_hash=? WHERE token_hash=?",
+                (malformed_digest, digest),
+            )
+
+            with self.assertRaisesRegex(SessionError, "invalid session store"):
+                self.store.verify_integrity()
+
+            self.assertFalse(self.db.in_transaction)
+            stored = self.db.execute(
+                "SELECT token_hash, account_id FROM durable_sessions"
+            ).fetchone()
+            self.assertEqual(stored, (malformed_digest, 108))
+        finally:
+            self.db.execute("PRAGMA ignore_check_constraints = OFF")
+
 
 if __name__ == "__main__":
     unittest.main()
