@@ -47,6 +47,8 @@ on:
       - 'docs/AOW_PRIMITIVE_SERIALIZATION.md'
       - 'server/offline_frame_probe.py'
       - 'tests/test_offline_frame_probe.py'
+      - 'server/offline_frame_audit.py'
+      - 'tests/test_offline_frame_audit.py'
       - 'docs/OFFLINE_FRAME_PROBE.md'
       - 'server/frame_reader.py'
       - 'tests/test_frame_reader.py'
