@@ -73,6 +73,17 @@ class OfflineFrameAudit:
 
         if any(type(size) is not int or size < 0 for size in self.payload_sizes):
             raise ValueError("invalid payload size")
+
+        # Direct construction must enforce the same representability bound as
+        # LengthFrameDecoder. Otherwise a hand-built summary could claim a
+        # payload whose declared length cannot fit in its configured header.
+        max_declared = (1 << (8 * self.length_bytes)) - 1
+        max_payload = (
+            max_declared - self.length_bytes
+            if self.includes_header else max_declared
+        )
+        if any(size > max_payload for size in self.payload_sizes):
+            raise ValueError("payload size is not representable by length_bytes")
         if any(
             type(digest) is not str or not _SHA256.fullmatch(digest)
             for digest in self.payload_sha256
