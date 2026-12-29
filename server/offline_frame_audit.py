@@ -28,6 +28,11 @@ class OfflineFrameAudit:
     wire_bytes: int
     header_bytes: int
     payload_bytes: int
+    # Preserve the exact caller-supplied generic framing configuration so a
+    # redacted audit can be reproduced without guessing from offsets.
+    length_bytes: int
+    byteorder: str
+    includes_header: bool
     payload_sizes: tuple[int, ...]
     payload_sha256: tuple[str, ...]
     # (frame_start, payload_start, frame_end), zero-based/end-exclusive.
@@ -49,6 +54,12 @@ class OfflineFrameAudit:
             value = getattr(self, name)
             if type(value) is not int or value < 0:
                 raise ValueError(f"invalid {name}")
+        if type(self.length_bytes) is not int or self.length_bytes not in (1, 2, 4):
+            raise ValueError("invalid length_bytes")
+        if type(self.byteorder) is not str or self.byteorder not in ("big", "little"):
+            raise ValueError("invalid byteorder")
+        if type(self.includes_header) is not bool:
+            raise ValueError("invalid includes_header")
 
         for name in ("payload_sizes", "payload_sha256", "frame_spans"):
             if type(getattr(self, name)) is not tuple:
@@ -81,8 +92,8 @@ class OfflineFrameAudit:
             if any(type(offset) is not int or offset < 0 for offset in span):
                 raise ValueError("invalid frame span offset")
             width = payload_start - frame_start
-            if width not in (1, 2, 4):
-                raise ValueError("invalid frame header span")
+            if width != self.length_bytes:
+                raise ValueError("frame header span does not match length_bytes")
             if header_width is None:
                 header_width = width
             elif width != header_width:
@@ -198,6 +209,9 @@ def audit_packet_fixture_frames(
         wire_bytes=len(payload),
         header_bytes=header_bytes,
         payload_bytes=payload_bytes,
+        length_bytes=validated_spec.length_bytes,
+        byteorder=validated_spec.byteorder,
+        includes_header=validated_spec.includes_header,
         payload_sizes=tuple(sizes),
         payload_sha256=tuple(digests),
         frame_spans=tuple(spans),
