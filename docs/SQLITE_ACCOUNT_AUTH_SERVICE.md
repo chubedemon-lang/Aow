@@ -76,6 +76,13 @@ pruned before a new bucket is inserted. At capacity, new principal buckets fail
 closed while existing buckets remain usable; this prevents unbounded database
 growth from arbitrary unknown usernames.
 
+Operators may also call `purge_expired(batch_size=None)` during
+maintenance to remove completed windows and lockouts even when no new
+authentication request arrives. A positive batch size (1–10,000) bounds each
+cleanup transaction; repeat calls until it returns zero. The
+`purge_expired_in_transaction` variant leaves commit and rollback ownership
+with the caller. Neither method removes an active window or active lockout.
+
 The limiter samples its clock only after SQLite grants the write
 reservation. `check_allowed` owns a `BEGIN IMMEDIATE` transaction; the
 caller-owned `record_failure_in_transaction` primitive first performs a
