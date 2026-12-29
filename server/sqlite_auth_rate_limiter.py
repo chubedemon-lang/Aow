@@ -16,6 +16,7 @@ _MAX_WINDOW_SECONDS = 86_400
 _MAX_LOCKOUT_SECONDS = 86_400
 _MAX_ATTEMPTS = 10_000
 _MAX_BUCKETS = 1_000_000
+_MAX_PURGE_BATCH_SIZE = 10_000
 _MAX_PRINCIPAL_BYTES = 256
 _INVALID_PRINCIPAL = b"\x00invalid-principal"
 
@@ -403,6 +404,55 @@ class SqliteAuthRateLimiter:
         """Record one failed attempt in a transaction owned by this method."""
         return self._transaction(
             lambda: self.record_failure_in_transaction(principal)
+        )
+
+    def purge_expired_in_transaction(self, batch_size=None) -> int:
+        """Remove expired failure windows and completed lockouts in caller transaction.
+
+        A positive batch_size bounds one cleanup statement. Rows are selected
+        deterministically by window start and keyed digest. Active windows and
+        active lockouts are never removed. The caller owns commit/rollback.
+        """
+        self._require_transaction()
+        if batch_size is not None and (
+            type(batch_size) is not int
+            or not 1 <= batch_size <= _MAX_PURGE_BATCH_SIZE
+        ):
+            raise ValueError("invalid authentication rate-limit purge batch size")
+
+        # A caller may have opened a deferred transaction. Acquire the writer
+        # reservation before sampling the clock so expiry is evaluated after
+        # any wait for another SQLite writer.
+        self.db.execute(
+            "UPDATE auth_attempt_limits SET attempt_count = attempt_count WHERE 0"
+        )
+        now = self._now()
+        expired = (
+            "(blocked_until IS NULL AND window_started_at <= ?) "
+            "OR (blocked_until IS NOT NULL AND blocked_until <= ?)"
+        )
+        if batch_size is None:
+            result = self.db.execute(
+                f"DELETE FROM auth_attempt_limits WHERE {expired}",
+                (now - self.window_seconds, now),
+            )
+        else:
+            result = self.db.execute(
+                f"""DELETE FROM auth_attempt_limits
+                    WHERE principal_digest IN (
+                        SELECT principal_digest FROM auth_attempt_limits
+                        WHERE {expired}
+                        ORDER BY window_started_at ASC, principal_digest ASC
+                        LIMIT ?
+                    )""",
+                (now - self.window_seconds, now, batch_size),
+            )
+        return result.rowcount
+
+    def purge_expired(self, batch_size=None) -> int:
+        """Delete expired authentication buckets in a transaction owned here."""
+        return self._transaction(
+            lambda: self.purge_expired_in_transaction(batch_size)
         )
 
     def record_success_in_transaction(self, principal) -> None:
