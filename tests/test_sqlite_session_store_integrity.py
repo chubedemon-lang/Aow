@@ -97,5 +97,24 @@ class SqliteSessionIntegrityAuditTests(unittest.TestCase):
         )
 
 
+    def test_integrity_rejects_non_finite_expiry_and_preserves_row(self):
+        token = self.store.issue(105)
+        digest = self.store._digest(token)
+        self.db.execute(
+            "UPDATE durable_sessions SET expires_at=? WHERE token_hash=?",
+            (float("inf"), digest),
+        )
+
+        with self.assertRaisesRegex(SessionError, "invalid session"):
+            self.store.verify_integrity()
+
+        self.assertFalse(self.db.in_transaction)
+        stored_expiry = self.db.execute(
+            "SELECT expires_at FROM durable_sessions WHERE token_hash=?",
+            (digest,),
+        ).fetchone()[0]
+        self.assertTrue(stored_expiry == float("inf"))
+
+
 if __name__ == "__main__":
     unittest.main()
