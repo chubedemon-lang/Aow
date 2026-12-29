@@ -260,6 +260,26 @@ class OfflineFrameAuditTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "does not match length_bytes"):
             valid_summary(length_bytes=2)
 
+    def test_public_summary_rejects_unrepresentable_payload_size(self):
+        # A one-byte exclusive length can represent at most 255 payload bytes.
+        with self.assertRaisesRegex(ValueError, "not representable"):
+            valid_summary(
+                wire_bytes=257,
+                payload_bytes=256,
+                payload_sizes=(256,),
+                frame_spans=((0, 1, 257),),
+            )
+
+        # Header-inclusive lengths reserve the header width itself.
+        with self.assertRaisesRegex(ValueError, "not representable"):
+            valid_summary(
+                includes_header=True,
+                wire_bytes=256,
+                payload_bytes=255,
+                payload_sizes=(255,),
+                frame_spans=((0, 1, 256),),
+            )
+
     def test_public_summary_rejects_invalid_framing_configuration(self):
         for field, value in (
             ("length_bytes", True),
