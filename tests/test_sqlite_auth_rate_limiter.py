@@ -564,5 +564,91 @@ class SqliteAuthRateLimiterTests(unittest.TestCase):
         self.assertEqual(row, stored)
 
 
+    def test_purge_expired_removes_only_completed_windows_and_lockouts(self):
+        limiter = SqliteAuthRateLimiter(
+            self.db, self.secret, max_attempts=2, window_seconds=60,
+            lockout_seconds=30, clock=lambda: self.now[0],
+        )
+        limiter.record_failure("expired-window")
+        limiter.record_failure("active-window")
+        limiter.record_failure("expired-lockout")
+        limiter.record_failure("expired-lockout")
+        limiter.record_failure("active-lockout")
+        limiter.record_failure("active-lockout")
+
+        digests = {
+            name: limiter._principal_digest(name)
+            for name in (
+                "expired-window", "active-window",
+                "expired-lockout", "active-lockout",
+            )
+        }
+        self.now[0] = 1_060.0
+        self.assertEqual(limiter.purge_expired(), 2)
+        remaining = {
+            row[0] for row in self.db.execute(
+                "SELECT principal_digest FROM auth_attempt_limits"
+            ).fetchall()
+        }
+        self.assertEqual(
+            remaining, {digests["active-lockout"], digests["active-window"]}
+        )
+        self.assertFalse(self.db.in_transaction)
+
+    def test_purge_expired_batch_is_bounded_and_idempotent(self):
+        limiter = SqliteAuthRateLimiter(
+            self.db, self.secret, max_attempts=3, window_seconds=60,
+            lockout_seconds=30, clock=lambda: self.now[0],
+        )
+        for principal in ("a", "b", "c", "d", "e"):
+            limiter.record_failure(principal)
+        self.now[0] += 60
+
+        self.assertEqual(limiter.purge_expired(batch_size=2), 2)
+        self.assertEqual(
+            self.db.execute("SELECT count(*) FROM auth_attempt_limits").fetchone()[0],
+            3,
+        )
+        self.assertEqual(limiter.purge_expired(batch_size=2), 2)
+        self.assertEqual(limiter.purge_expired(batch_size=2), 1)
+        self.assertEqual(limiter.purge_expired(batch_size=2), 0)
+        self.assertEqual(
+            self.db.execute("SELECT count(*) FROM auth_attempt_limits").fetchone()[0],
+            0,
+        )
+
+    def test_purge_expired_validates_batch_size_without_mutation(self):
+        self.limiter.record_failure("alice")
+        self.now[0] += 60
+        for batch_size in (True, 0, -1, 1.5, "1", 10_001):
+            with self.subTest(batch_size=batch_size):
+                with self.assertRaisesRegex(
+                    ValueError, "purge batch size"
+                ):
+                    self.limiter.purge_expired(batch_size=batch_size)
+        self.assertEqual(
+            self.db.execute("SELECT count(*) FROM auth_attempt_limits").fetchone()[0],
+            1,
+        )
+        self.assertFalse(self.db.in_transaction)
+
+    def test_purge_expired_in_transaction_preserves_caller_rollback_boundary(self):
+        self.limiter.record_failure("alice")
+        self.now[0] += 60
+        self.db.execute("BEGIN IMMEDIATE")
+        self.assertEqual(self.limiter.purge_expired_in_transaction(), 1)
+        self.assertTrue(self.db.in_transaction)
+        self.db.rollback()
+        self.assertEqual(
+            self.db.execute("SELECT count(*) FROM auth_attempt_limits").fetchone()[0],
+            1,
+        )
+        self.assertFalse(self.db.in_transaction)
+
+    def test_purge_expired_in_transaction_requires_caller_transaction(self):
+        with self.assertRaisesRegex(ValueError, "transaction"):
+            self.limiter.purge_expired_in_transaction()
+        self.assertFalse(self.db.in_transaction)
+
 if __name__ == "__main__":
     unittest.main()
