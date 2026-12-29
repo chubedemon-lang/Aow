@@ -1750,27 +1750,29 @@ class SqliteSessionStoreTests(unittest.TestCase):
             self.path, timeout=10, isolation_level=None
         )
         self.addCleanup(blocker.close)
-        other_db = sqlite3.connect(
-            self.path, timeout=10, isolation_level=None
-        )
-        self.addCleanup(other_db.close)
+        blocker.execute("BEGIN IMMEDIATE")
 
         def tracked_clock():
             clock_called.set()
             return self.now
 
-        other_store = SqliteSessionStore(
-            other_db, ttl_seconds=60, clock=tracked_clock
-        )
-        blocker.execute("BEGIN IMMEDIATE")
-
         def purge():
-            worker_started.set()
+            # sqlite3 connections are thread-affine by default: create and
+            # close this worker's connection in the worker thread itself.
+            other_db = sqlite3.connect(
+                self.path, timeout=10, isolation_level=None
+            )
             try:
+                other_store = SqliteSessionStore(
+                    other_db, ttl_seconds=60, clock=tracked_clock
+                )
+                worker_started.set()
                 outcomes["removed"] = other_store.purge_expired(batch_size=1)
+                outcomes["in_transaction"] = other_db.in_transaction
             except BaseException as exc:
                 outcomes["error"] = exc
             finally:
+                other_db.close()
                 worker_done.set()
 
         thread = threading.Thread(target=purge)
@@ -1790,9 +1792,9 @@ class SqliteSessionStoreTests(unittest.TestCase):
         self.assertTrue(clock_called.is_set())
         self.assertNotIn("error", outcomes)
         self.assertEqual(outcomes["removed"], 1)
+        self.assertFalse(outcomes["in_transaction"])
         with self.assertRaisesRegex(SessionError, "invalid session"):
             self.store.resolve(expired)
-        self.assertFalse(other_db.in_transaction)
 
 if __name__ == "__main__":
     unittest.main()
