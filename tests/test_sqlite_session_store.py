@@ -1738,5 +1738,63 @@ class SqliteSessionStoreTests(unittest.TestCase):
         finally:
             self.db.rollback()
 
+    def test_purge_waits_for_writer_before_sampling_expiry_clock(self):
+        expired = self.store.issue(705, ttl_seconds=1)
+        self.now += 1
+
+        clock_called = threading.Event()
+        worker_started = threading.Event()
+        worker_done = threading.Event()
+        outcomes = {}
+        blocker = sqlite3.connect(
+            self.path, timeout=10, isolation_level=None
+        )
+        self.addCleanup(blocker.close)
+        blocker.execute("BEGIN IMMEDIATE")
+
+        def tracked_clock():
+            clock_called.set()
+            return self.now
+
+        def purge():
+            # sqlite3 connections are thread-affine by default: create and
+            # close this worker's connection in the worker thread itself.
+            other_db = sqlite3.connect(
+                self.path, timeout=10, isolation_level=None
+            )
+            try:
+                other_store = SqliteSessionStore(
+                    other_db, ttl_seconds=60, clock=tracked_clock
+                )
+                worker_started.set()
+                outcomes["removed"] = other_store.purge_expired(batch_size=1)
+                outcomes["in_transaction"] = other_db.in_transaction
+            except BaseException as exc:
+                outcomes["error"] = exc
+            finally:
+                other_db.close()
+                worker_done.set()
+
+        thread = threading.Thread(target=purge)
+        thread.start()
+        self.assertTrue(worker_started.wait(timeout=5))
+        try:
+            # BEGIN IMMEDIATE must acquire the writer reservation before the
+            # cleanup clock is sampled. The blocked connection must not call it.
+            self.assertFalse(clock_called.wait(timeout=0.2))
+            self.now += 1
+        finally:
+            blocker.rollback()
+            thread.join(timeout=10)
+
+        self.assertFalse(thread.is_alive())
+        self.assertTrue(worker_done.is_set())
+        self.assertTrue(clock_called.is_set())
+        self.assertNotIn("error", outcomes)
+        self.assertEqual(outcomes["removed"], 1)
+        self.assertFalse(outcomes["in_transaction"])
+        with self.assertRaisesRegex(SessionError, "invalid session"):
+            self.store.resolve(expired)
+
 if __name__ == "__main__":
     unittest.main()
