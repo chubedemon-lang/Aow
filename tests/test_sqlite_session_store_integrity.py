@@ -96,28 +96,39 @@ class SqliteSessionIntegrityAuditTests(unittest.TestCase):
         )
 
     def test_integrity_rejects_non_finite_expiry_and_preserves_row(self):
-        for account_id, expiry in (
+        cases = (
             (105, float("inf")),
             (106, float("-inf")),
             (107, float("nan")),
-        ):
-            token = self.store.issue(account_id)
-            digest = self.store._digest(token)
-            self.db.execute(
-                "UPDATE durable_sessions SET expires_at=? WHERE token_hash=?",
-                (expiry, digest),
-            )
+        )
+        # Corrupt-row fixtures intentionally bypass the table CHECK constraint;
+        # production connections must keep this pragma disabled.
+        self.db.execute("PRAGMA ignore_check_constraints = ON")
+        try:
+            for account_id, expiry in cases:
+                token = self.store.issue(account_id)
+                digest = self.store._digest(token)
+                self.db.execute(
+                    "UPDATE durable_sessions SET expires_at=? WHERE token_hash=?",
+                    (expiry, digest),
+                )
 
-            with self.subTest(expiry=repr(expiry)):
-                with self.assertRaisesRegex(SessionError, "invalid session"):
-                    self.store.verify_integrity()
+                with self.subTest(expiry=repr(expiry)):
+                    with self.assertRaisesRegex(SessionError, "invalid session"):
+                        self.store.verify_integrity()
 
-                self.assertFalse(self.db.in_transaction)
-                stored_expiry = self.db.execute(
-                    "SELECT expires_at FROM durable_sessions WHERE token_hash=?",
-                    (digest,),
-                ).fetchone()[0]
-                self.assertFalse(math.isfinite(stored_expiry))
+                    self.assertFalse(self.db.in_transaction)
+                    stored_expiry = self.db.execute(
+                        "SELECT expires_at FROM durable_sessions WHERE token_hash=?",
+                        (digest,),
+                    ).fetchone()[0]
+                    if math.isnan(expiry):
+                        # SQLite normalizes bound NaN values to SQL NULL.
+                        self.assertIsNone(stored_expiry)
+                    else:
+                        self.assertEqual(stored_expiry, expiry)
+        finally:
+            self.db.execute("PRAGMA ignore_check_constraints = OFF")
 
 
 if __name__ == "__main__":
