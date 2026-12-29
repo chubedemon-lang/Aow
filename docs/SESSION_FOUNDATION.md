@@ -21,7 +21,8 @@ The store also exposes resolve_in_transaction() for callers that already hold a 
 server/sqlite_session_store.py is a separate persistence primitive:
 
 - Stores only SHA-256 token digests, account IDs and epoch-based expiry timestamps.
-- Supports issue, resolve, revoke and expired-session cleanup.
+- Supports issue, resolve, revoke, account-wide revocation and expired-session cleanup.
+- `revoke_all_for_account_in_transaction()` composes session revocation with a caller-owned account-security transaction; it never commits or rolls back that transaction.
 - Uses SQLite write transactions so concurrent revocation has one winner.
 - Survives process restart when the same private database file is reopened.
 

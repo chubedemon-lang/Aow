@@ -431,6 +431,23 @@ class SqliteSessionStore:
             self.db.rollback()
             raise
 
+    def revoke_all_for_account_in_transaction(self, account_id: int) -> int:
+        """Revoke an account's sessions inside the caller-owned transaction.
+
+        The caller must hold a transaction, preferably BEGIN IMMEDIATE, across
+        this deletion and any related account-security change. This method
+        never commits or rolls back the caller's transaction.
+        """
+        if not self.db.in_transaction:
+            raise ValueError("active SQLite transaction required")
+        if (type(account_id) is not int
+                or not 1 <= account_id <= _MAX_ACCOUNT_ID):
+            raise ValueError("invalid account id")
+        result = self.db.execute(
+            "DELETE FROM durable_sessions WHERE account_id=?", (account_id,)
+        )
+        return result.rowcount
+
     def revoke_all_for_account(self, account_id: int) -> int:
         """Revoke every session for one account and return the number removed.
 
@@ -439,17 +456,11 @@ class SqliteSessionStore:
         revocation with authorized_transaction() on other SQLite connections.
         """
         self._require_idle_connection()
-        if (type(account_id) is not int
-                or not 1 <= account_id <= _MAX_ACCOUNT_ID):
-            raise ValueError("invalid account id")
-
         self.db.execute("BEGIN IMMEDIATE")
         try:
-            result = self.db.execute(
-                "DELETE FROM durable_sessions WHERE account_id=?", (account_id,)
-            )
+            removed = self.revoke_all_for_account_in_transaction(account_id)
             self.db.commit()
-            return result.rowcount
+            return removed
         except BaseException:
             self.db.rollback()
             raise

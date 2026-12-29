@@ -1686,5 +1686,57 @@ class SqliteSessionStoreTests(unittest.TestCase):
         )
 
 
+    def test_revoke_all_for_account_in_transaction_preserves_caller_transaction(self):
+        first = self.store.issue(701)
+        second = self.store.issue(701)
+        other = self.store.issue(702)
+        self.db.execute("CREATE TABLE account_security_events (account_id INTEGER)")
+        self.db.execute("BEGIN IMMEDIATE")
+        self.db.execute("INSERT INTO account_security_events VALUES (701)")
+
+        self.assertEqual(
+            self.store.revoke_all_for_account_in_transaction(701), 2
+        )
+        self.assertTrue(self.db.in_transaction)
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM durable_sessions WHERE account_id=701"
+            ).fetchone()[0],
+            0,
+        )
+        self.assertEqual(self.store.resolve_in_transaction(other), 702)
+
+        # The caller decides the atomic outcome. Rolling back restores both
+        # sessions and the caller's unrelated security event.
+        self.db.rollback()
+        self.assertFalse(self.db.in_transaction)
+        self.assertEqual(self.store.resolve(first), 701)
+        self.assertEqual(self.store.resolve(second), 701)
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM account_security_events"
+            ).fetchone()[0],
+            0,
+        )
+        self.assertEqual(self.store.resolve(other), 702)
+
+    def test_revoke_all_for_account_in_transaction_requires_transaction(self):
+        token = self.store.issue(703)
+        with self.assertRaisesRegex(ValueError, "active SQLite transaction"):
+            self.store.revoke_all_for_account_in_transaction(703)
+        self.assertEqual(self.store.resolve(token), 703)
+
+    def test_revoke_all_for_account_in_transaction_rejects_invalid_id_without_mutation(self):
+        token = self.store.issue(704)
+        self.db.execute("BEGIN IMMEDIATE")
+        try:
+            for account_id in (True, 0, -1, "704", 1.0):
+                with self.subTest(account_id=account_id):
+                    with self.assertRaisesRegex(ValueError, "invalid account id"):
+                        self.store.revoke_all_for_account_in_transaction(account_id)
+            self.assertEqual(self.store.resolve_in_transaction(token), 704)
+        finally:
+            self.db.rollback()
+
 if __name__ == "__main__":
     unittest.main()
