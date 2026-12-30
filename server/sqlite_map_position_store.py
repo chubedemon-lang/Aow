@@ -93,10 +93,12 @@ class SqliteMapPositionStore:
     """SQLite-backed synthetic map position snapshots.
 
     Standalone transitions and their receipts commit in one BEGIN IMMEDIATE
-    transaction. If a caller transaction is active, each create/transition
-    uses a savepoint so failure rolls back only that operation; the caller
-    retains ownership of the outer commit or rollback. Construction requires
-    an idle connection.
+    transaction. Request identifiers share one database-wide namespace across
+    characters and operation kinds, so a retry cannot cross from an ordinary
+    move into a validated move (or another transition) and inherit its receipt.
+    If a caller transaction is active, each create/transition uses a savepoint
+    so failure rolls back only that operation; the caller retains ownership of
+    the outer commit or rollback. Construction requires an idle connection.
     """
 
     def __init__(self, connection: sqlite3.Connection):
