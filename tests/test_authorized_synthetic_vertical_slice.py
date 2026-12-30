@@ -1433,7 +1433,7 @@ class AuthorizedSyntheticVerticalSliceTests(unittest.TestCase):
             ).fetchone()[0],
             0,
         )
-        persisted = players.players.get(character_id)
+        persisted = players.players.get(str(character_id))
         mutation_count = self.db.execute(
             "SELECT count(*) FROM player_state_mutations WHERE character_id=?",
             (str(character_id),),
