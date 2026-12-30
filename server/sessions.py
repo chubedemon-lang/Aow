@@ -14,6 +14,8 @@ class SessionError(Exception):
 
 
 class SessionManager:
+    _TOKEN_ISSUE_ATTEMPTS = 8
+
     def __init__(self, ttl_seconds=900, clock=None):
         if type(ttl_seconds) is not int or ttl_seconds < 1:
             raise ValueError("invalid ttl")
@@ -71,9 +73,17 @@ class SessionManager:
             # be expired immediately on the next resolve().
             if expires <= now:
                 raise SessionError("session expiry does not advance the clock")
-            token = secrets.token_urlsafe(32)
-            self._sessions[token] = (account_id, expires)
-            return token
+
+            # A collision must never replace an existing token's account/expiry.
+            # Bound retries so a broken or deterministic token source fails closed.
+            for _ in range(self._TOKEN_ISSUE_ATTEMPTS):
+                token = secrets.token_urlsafe(32)
+                if type(token) is not str or not token:
+                    raise SessionError("session token source returned invalid token")
+                if token not in self._sessions:
+                    self._sessions[token] = (account_id, expires)
+                    return token
+            raise SessionError("could not allocate a unique session token")
 
     def resolve(self, token):
         if type(token) is not str or not token:
