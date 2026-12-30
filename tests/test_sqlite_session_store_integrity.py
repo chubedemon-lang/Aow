@@ -154,6 +154,28 @@ class SqliteSessionIntegrityAuditTests(unittest.TestCase):
         finally:
             self.db.execute("PRAGMA ignore_check_constraints = OFF")
 
+    def test_integrity_rejects_future_created_at_and_preserves_row(self):
+        token = self.store.issue(109)
+        digest = self.store._digest(token)
+        future_created_at = self.now + 1
+        future_expiry = future_created_at + 30
+        self.db.execute(
+            "UPDATE durable_sessions SET created_at=?, expires_at=? "
+            "WHERE token_hash=?",
+            (future_created_at, future_expiry, digest),
+        )
+
+        with self.assertRaisesRegex(SessionError, "invalid session"):
+            self.store.verify_integrity()
+
+        self.assertFalse(self.db.in_transaction)
+        stored = self.db.execute(
+            "SELECT created_at, expires_at FROM durable_sessions "
+            "WHERE token_hash=?",
+            (digest,),
+        ).fetchone()
+        self.assertEqual(stored, (future_created_at, future_expiry))
+
 
 if __name__ == "__main__":
     unittest.main()
