@@ -973,5 +973,27 @@ class SqliteMapPositionStoreTests(unittest.TestCase):
         )
 
 
+    def test_request_id_cannot_cross_unvalidated_and_validated_move_paths(self):
+        self.store.create("hero")
+        self.store.enter("hero", "cross-path-enter", 0, 3, 0, 0)
+        ordinary = self.store.move(
+            "hero", "shared-move-id", 1, 3, 1, 0
+        )
+        self.assertFalse(ordinary.replayed)
+
+        # The same request identifier is a global receipt key. A retry via
+        # another operation path must not inherit the ordinary move receipt.
+        with self.assertRaises(MapPositionOperationConflict):
+            self.store.move_validated(
+                "hero", "shared-move-id", 1, 3, 1, 0,
+                max_speed=1, elapsed_seconds=1.0,
+            )
+
+        self.assertEqual(self.store.get("hero"), ordinary.snapshot)
+        self.assertEqual(
+            self.store.verify_integrity(),
+            {"snapshots": 1, "mutations": 2},
+        )
+
 if __name__ == "__main__":
     unittest.main()
