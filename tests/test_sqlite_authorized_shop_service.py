@@ -148,6 +148,35 @@ class SqliteAuthorizedShopServiceTests(unittest.TestCase):
         self.assertEqual(self.players.get("101").currency, 76)
         self.assertEqual(self.inventory.get("101").count("potion"), 2)
 
+    def test_request_id_reuse_across_owned_characters_is_conflict(self):
+        first = self.service.purchase(
+            self.owner_token, 101, "shared-request-id", 0, 0,
+            "potion-pack", 1,
+        )
+        self.assertEqual(first.player.currency, 88)
+        self.assertEqual(first.inventory.count("potion"), 1)
+
+        # The second account is authorized for its own character, but a
+        # globally reused id must not replay the first character's receipt.
+        with self.assertRaises(ShopOperationConflict):
+            self.service.purchase(
+                self.other_token, 202, "shared-request-id", 0, 0,
+                "potion-pack", 1,
+            )
+
+        self.assertEqual(self.players.get("101").currency, 88)
+        self.assertEqual(self.inventory.get("101").count("potion"), 1)
+        self.assertEqual(self.players.get("202").currency, 50)
+        self.assertEqual(self.inventory.get("202").items, ())
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM shop_purchase_receipts "
+                "WHERE request_id = ?",
+                ("shared-request-id",),
+            ).fetchone()[0],
+            1,
+        )
+
     def test_invalid_character_ids_fail_closed(self):
         for value in (True, 0, -1, "101", None):
             with self.subTest(value=value), self.assertRaises(SessionError):
