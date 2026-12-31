@@ -597,10 +597,7 @@ class SqliteAuthorizedShopServiceTests(unittest.TestCase):
         self.assertEqual(self.service._shop.verify_integrity()["purchases"], 1)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-def test_revoked_session_cannot_replay_committed_receipt(self):
+    def test_revoked_session_cannot_replay_committed_receipt(self):
         first = self.service.purchase(
             self.owner_token, 101, "revoked-replay-buy",
             0, 0, "potion-pack", 1,
@@ -627,3 +624,7 @@ def test_revoked_session_cannot_replay_committed_receipt(self):
             ).fetchone()[0],
             1,
         )
+
+
+if __name__ == "__main__":
+    unittest.main()
