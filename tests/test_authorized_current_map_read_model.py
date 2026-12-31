@@ -98,6 +98,30 @@ class AuthorizedCurrentMapReadModelTests(unittest.TestCase):
             self.service.get_current_map_snapshot(self.owner, 101)
         self.assertFalse(self.db.in_transaction)
 
+    def test_revoked_session_cannot_read_current_map_or_occupancy(self):
+        self.service.configure_map_capacity(7, 2)
+        self.service.create_position(self.owner, 101)
+        self.service.enter(self.owner, 101, "revoked-read-model-enter", 0, 7, 4, -2)
+
+        self.assertTrue(self.service.sessions.revoke(self.owner))
+
+        attempts = (
+            lambda: self.service.get_current_map_snapshot(self.owner, 101),
+            lambda: self.service.get_current_occupancy_snapshot(self.owner, 101),
+            lambda: self.service.get_occupancy_snapshot(self.owner, 101, 7),
+        )
+        for attempt in attempts:
+            with self.subTest(attempt=attempt), self.assertRaises(SessionError):
+                attempt()
+            self.assertFalse(self.db.in_transaction)
+
+        # Revocation must not alter the durable position or occupancy projection.
+        self.assertEqual(
+            self.service.positions.get("101"),
+            MapPosition(7, Position(4, -2), 1),
+        )
+        self.assertEqual(self.service.capacities.members(7), frozenset({"101"}))
+
 
 if __name__ == "__main__":
     unittest.main()
