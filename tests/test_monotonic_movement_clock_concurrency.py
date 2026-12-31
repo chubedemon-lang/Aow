@@ -16,6 +16,7 @@ class MonotonicMovementClockConcurrencyTests(unittest.TestCase):
     def test_concurrent_first_samples_cannot_exceed_entity_capacity(self):
         barrier = threading.Barrier(3)
         results = []
+        rejected = []
         errors = []
         result_lock = threading.Lock()
 
@@ -27,6 +28,9 @@ class MonotonicMovementClockConcurrencyTests(unittest.TestCase):
                 value = clock.sample(key)
                 with result_lock:
                     results.append((key, value))
+            except MovementClockCapacityError as exc:
+                with result_lock:
+                    rejected.append((key, exc))
             except BaseException as exc:
                 with result_lock:
                     errors.append(exc)
@@ -44,10 +48,13 @@ class MonotonicMovementClockConcurrencyTests(unittest.TestCase):
         self.assertTrue(all(not thread.is_alive() for thread in threads))
         self.assertEqual(errors, [])
         self.assertEqual(len(results), 1)
+        self.assertEqual(len(rejected), 1)
         self.assertIsNone(results[0][1])
+        self.assertNotEqual(results[0][0], rejected[0][0])
+        self.assertIsInstance(rejected[0][1], MovementClockCapacityError)
         self.assertEqual(clock.active_count, 1)
 
-        rejected_key = "character:b" if results[0][0] == "character:a" else "character:a"
+        rejected_key = rejected[0][0]
         with self.assertRaises(MovementClockCapacityError):
             clock.sample(rejected_key)
         self.assertEqual(clock.active_count, 1)
