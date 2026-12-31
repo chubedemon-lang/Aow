@@ -597,5 +597,36 @@ class SqliteAuthorizedShopServiceTests(unittest.TestCase):
         self.assertEqual(self.service._shop.verify_integrity()["purchases"], 1)
 
 
+    def test_committed_receipt_is_not_replayed_after_session_expiry(self):
+        first = self.service.purchase(
+            self.owner_token, 101, "expiry-replay-buy",
+            0, 0, "potion-pack", 2,
+        )
+        self.assertFalse(first.replayed)
+        self.assertEqual(first.player.currency, 76)
+        self.assertEqual(first.inventory.count("potion"), 2)
+
+        # A durable receipt must not bypass the current session authorization.
+        self.now[0] = 3030.0
+        with self.assertRaises(SessionError):
+            self.service.purchase(
+                self.owner_token, 101, "expiry-replay-buy",
+                0, 0, "potion-pack", 2,
+            )
+
+        self.assertFalse(self.db.in_transaction)
+        self.assertEqual(self.players.get("101").currency, 76)
+        self.assertEqual(self.inventory.get("101").count("potion"), 2)
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM shop_purchase_receipts "
+                "WHERE request_id = ?",
+                ("expiry-replay-buy",),
+            ).fetchone()[0],
+            1,
+        )
+        self.assertEqual(self.service._shop.verify_integrity()["purchases"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()
