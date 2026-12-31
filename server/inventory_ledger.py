@@ -77,3 +77,34 @@ class InventoryLedger:
             del state[item_id]
         self._players[player_id] = state
         return dict(state)
+
+    def consume_many(
+        self, player_id: str, requirements: dict[str, int]
+    ) -> dict[str, int]:
+        """Consume several item stacks as one in-process atomic mutation.
+
+        Validation and sufficiency checks complete against a private snapshot
+        before the player's state is replaced. This is not thread-safe and is
+        not a persistent transaction or an AOW recipe/economy contract.
+        """
+        if type(requirements) is not dict or not requirements:
+            raise InventoryError("requirements must be a non-empty dict")
+        if type(player_id) is not str or not player_id.strip():
+            raise InventoryError("player_id required")
+
+        state = self.snapshot(player_id)
+        for item_id, quantity in requirements.items():
+            self._validate(player_id, item_id, quantity)
+            if state.get(item_id, 0) < quantity:
+                raise InventoryError("insufficient items")
+
+        updated = dict(state)
+        for item_id, quantity in requirements.items():
+            remaining = updated[item_id] - quantity
+            if remaining:
+                updated[item_id] = remaining
+            else:
+                del updated[item_id]
+
+        self._players[player_id] = updated
+        return dict(updated)
