@@ -1,5 +1,6 @@
 """Concurrency regressions for the synthetic in-memory inventory ledger."""
 import threading
+import time
 import unittest
 
 from server.inventory_ledger import InventoryError, InventoryLedger, ItemDefinition
@@ -64,6 +65,56 @@ class InventoryLedgerConcurrencyTests(unittest.TestCase):
 
         self.assertCountEqual(outcomes, ["granted", "rejected"])
         self.assertEqual(ledger.snapshot("alice"), {"token": 7})
+
+    def test_validation_and_mutation_share_one_critical_section(self):
+        ledger = InventoryLedger(
+            {"token": ItemDefinition("token", 10)}, slot_limit=4
+        )
+        original_validate = ledger._validate
+        active = 0
+        maximum_active = 0
+        counter_lock = threading.Lock()
+        start = threading.Barrier(3)
+        errors = []
+
+        def observed_validate(player_id, item_id, quantity):
+            nonlocal active, maximum_active
+            with counter_lock:
+                active += 1
+                maximum_active = max(maximum_active, active)
+            try:
+                # Sleep releases the GIL, making an unprotected overlap observable.
+                time.sleep(0.02)
+                return original_validate(player_id, item_id, quantity)
+            finally:
+                with counter_lock:
+                    active -= 1
+
+        ledger._validate = observed_validate
+
+        def grant(player_id):
+            start.wait()
+            try:
+                ledger.grant(player_id, "token", 1)
+            except Exception as exc:  # surfaced in the parent test thread
+                with counter_lock:
+                    errors.append(exc)
+
+        threads = [
+            threading.Thread(target=grant, args=("alice",)),
+            threading.Thread(target=grant, args=("bob",)),
+        ]
+        for thread in threads:
+            thread.start()
+        start.wait()
+        for thread in threads:
+            thread.join(timeout=2)
+            self.assertFalse(thread.is_alive(), "grant thread did not finish")
+
+        self.assertEqual(errors, [])
+        self.assertEqual(maximum_active, 1)
+        self.assertEqual(ledger.snapshot("alice"), {"token": 1})
+        self.assertEqual(ledger.snapshot("bob"), {"token": 1})
 
 
 if __name__ == "__main__":
