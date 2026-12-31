@@ -626,5 +626,42 @@ class SqliteAuthorizedShopServiceTests(unittest.TestCase):
         )
 
 
+    def test_revoked_receipt_replay_is_rejected_after_cross_connection_revoke(self):
+        first = self.service.purchase(
+            self.owner_token, 101, "cross-connection-revoke-buy",
+            0, 0, "potion-pack", 1,
+        )
+        self.assertFalse(first.replayed)
+        self.assertEqual(first.player.currency, 88)
+
+        # A separate worker revokes the same durable session through SQLite.
+        revoke_db = sqlite3.connect(
+            self.path, timeout=10, isolation_level=None, check_same_thread=False
+        )
+        self.addCleanup(revoke_db.close)
+        revoke_sessions = SqliteSessionStore(
+            revoke_db, ttl_seconds=30, clock=lambda: self.now[0]
+        )
+        self.assertTrue(revoke_sessions.revoke(self.owner_token))
+        self.assertFalse(revoke_db.in_transaction)
+
+        with self.assertRaises(SessionError):
+            self.service.purchase(
+                self.owner_token, 101, "cross-connection-revoke-buy",
+                0, 0, "potion-pack", 1,
+            )
+
+        self.assertFalse(self.db.in_transaction)
+        self.assertEqual(self.players.get("101").currency, 88)
+        self.assertEqual(self.inventory.get("101").count("potion"), 1)
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM shop_purchase_receipts WHERE request_id=?",
+                ("cross-connection-revoke-buy",),
+            ).fetchone()[0],
+            1,
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
