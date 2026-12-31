@@ -599,3 +599,31 @@ class SqliteAuthorizedShopServiceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+def test_revoked_session_cannot_replay_committed_receipt(self):
+        first = self.service.purchase(
+            self.owner_token, 101, "revoked-replay-buy",
+            0, 0, "potion-pack", 1,
+        )
+        self.assertFalse(first.replayed)
+        self.assertEqual(first.player.currency, 88)
+        self.assertEqual(first.inventory.count("potion"), 1)
+
+        self.assertTrue(self.service.sessions.revoke(self.owner_token))
+        with self.assertRaises(SessionError):
+            self.service.purchase(
+                self.owner_token, 101, "revoked-replay-buy",
+                0, 0, "potion-pack", 1,
+            )
+
+        # Authorization must be checked before a durable receipt is replayed.
+        self.assertEqual(self.players.get("101").currency, 88)
+        self.assertEqual(self.inventory.get("101").count("potion"), 1)
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM shop_purchase_receipts "
+                "WHERE request_id = ?",
+                ("revoked-replay-buy",),
+            ).fetchone()[0],
+            1,
+        )
