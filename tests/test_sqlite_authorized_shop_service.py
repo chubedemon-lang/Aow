@@ -540,5 +540,62 @@ class SqliteAuthorizedShopServiceTests(unittest.TestCase):
         )
 
 
+    def test_concurrent_exact_request_replays_once_across_connections(self):
+        # Two independent SQLite connections model separate server workers.
+        second_db = sqlite3.connect(
+            self.path, timeout=10, isolation_level=None, check_same_thread=False
+        )
+        self.addCleanup(second_db.close)
+        second_service = SqliteAuthorizedShopService(
+            second_db, self.offers, max_purchase_quantity=5,
+            ttl_seconds=30, clock=lambda: self.now[0],
+        )
+
+        start = threading.Barrier(3)
+        outcomes = []
+        errors = []
+        outcome_lock = threading.Lock()
+
+        def purchase(service):
+            start.wait()
+            try:
+                result = service.purchase(
+                    self.owner_token, 101, "parallel-exact-buy",
+                    0, 0, "potion-pack", 1,
+                )
+                with outcome_lock:
+                    outcomes.append(result)
+            except BaseException as exc:
+                with outcome_lock:
+                    errors.append(exc)
+
+        workers = [
+            threading.Thread(target=purchase, args=(self.service,)),
+            threading.Thread(target=purchase, args=(second_service,)),
+        ]
+        for worker in workers:
+            worker.start()
+        start.wait()
+        for worker in workers:
+            worker.join(5)
+            self.assertFalse(worker.is_alive(), "purchase worker did not finish")
+
+        self.assertEqual(errors, [])
+        self.assertEqual(len(outcomes), 2)
+        self.assertCountEqual([result.replayed for result in outcomes], [False, True])
+        self.assertEqual(outcomes[0].character_id, "101")
+        self.assertEqual(outcomes[1].character_id, "101")
+        self.assertEqual(self.players.get("101").currency, 88)
+        self.assertEqual(self.inventory.get("101").count("potion"), 1)
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM shop_purchase_receipts WHERE request_id=?",
+                ("parallel-exact-buy",),
+            ).fetchone()[0],
+            1,
+        )
+        self.assertEqual(self.service._shop.verify_integrity()["purchases"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()
