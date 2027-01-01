@@ -570,7 +570,9 @@ class SqliteAuthRateLimiterTests(unittest.TestCase):
             lockout_seconds=60, clock=lambda: self.now[0],
         )
         limiter.record_failure("expired-window")
-        self.now[0] = 1_001.0
+        # Keep the second failure window one second newer so it is still
+        # active at the purge boundary below.
+        self.now[0] = 1_002.0
         limiter.record_failure("active-window")
         self.now[0] = 1_031.0
         limiter.record_failure("active-lockout")
