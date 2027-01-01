@@ -1796,5 +1796,26 @@ class SqliteSessionStoreTests(unittest.TestCase):
         with self.assertRaisesRegex(SessionError, "invalid session"):
             self.store.resolve(expired)
 
+
+    def test_rotation_persists_only_replacement_digest(self):
+        original = self.store.issue(508)
+        original_digest = hashlib.sha256(original.encode("ascii")).digest()
+
+        replacement = self.store.rotate(original)
+        replacement_digest = hashlib.sha256(replacement.encode("ascii")).digest()
+
+        rows = self.db.execute(
+            "SELECT token_hash, account_id FROM durable_sessions"
+        ).fetchall()
+        self.assertEqual(rows, [(replacement_digest, 508)])
+        self.assertNotEqual(original_digest, replacement_digest)
+        self.assertNotIn(original_digest, [row[0] for row in rows])
+        self.assertNotIn(original.encode("ascii"), [row[0] for row in rows])
+        self.assertNotIn(replacement.encode("ascii"), [row[0] for row in rows])
+        self.assertEqual(self.store.resolve(replacement), 508)
+        with self.assertRaisesRegex(SessionError, "invalid session"):
+            self.store.resolve(original)
+        self.assertFalse(self.db.in_transaction)
+
 if __name__ == "__main__":
     unittest.main()
