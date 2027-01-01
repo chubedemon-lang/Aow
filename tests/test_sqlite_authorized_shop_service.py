@@ -691,5 +691,45 @@ class SqliteAuthorizedShopServiceTests(unittest.TestCase):
             1,
         )
 
+
+    def test_rotated_session_can_replay_receipt_but_old_token_cannot(self):
+        first = self.service.purchase(
+            self.owner_token, 101, "rotated-session-replay-buy",
+            0, 0, "potion-pack", 1,
+        )
+        self.assertFalse(first.replayed)
+        self.assertEqual(first.player.currency, 88)
+        self.assertEqual(first.inventory.count("potion"), 1)
+
+        replacement_token = self.service.sessions.rotate(self.owner_token)
+
+        # Rotation revokes the old bearer token. A durable receipt must not
+        # make that old token valid again.
+        with self.assertRaises(SessionError):
+            self.service.purchase(
+                self.owner_token, 101, "rotated-session-replay-buy",
+                0, 0, "potion-pack", 1,
+            )
+
+        # The replacement token belongs to the same account and may retrieve
+        # the exact committed result without applying the purchase twice.
+        replay = self.service.purchase(
+            replacement_token, 101, "rotated-session-replay-buy",
+            0, 0, "potion-pack", 1,
+        )
+        self.assertTrue(replay.replayed)
+        self.assertEqual(replay.player, first.player)
+        self.assertEqual(replay.inventory, first.inventory)
+        self.assertEqual(self.players.get("101").currency, 88)
+        self.assertEqual(self.inventory.get("101").count("potion"), 1)
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM shop_purchase_receipts WHERE request_id = ?",
+                ("rotated-session-replay-buy",),
+            ).fetchone()[0],
+            1,
+        )
+        self.assertFalse(self.db.in_transaction)
+
 if __name__ == "__main__":
     unittest.main()
