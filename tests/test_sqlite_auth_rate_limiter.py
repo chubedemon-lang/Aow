@@ -567,7 +567,7 @@ class SqliteAuthRateLimiterTests(unittest.TestCase):
     def test_purge_expired_removes_only_completed_windows_and_lockouts(self):
         limiter = SqliteAuthRateLimiter(
             self.db, self.secret, max_attempts=2, window_seconds=60,
-            lockout_seconds=30, clock=lambda: self.now[0],
+            lockout_seconds=60, clock=lambda: self.now[0],
         )
         limiter.record_failure("expired-window")
         self.now[0] = 1_001.0
