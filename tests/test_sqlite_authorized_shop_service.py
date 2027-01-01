@@ -9,7 +9,9 @@ from server.sessions import SessionError
 from server.sqlite_authorized_shop_service import SqliteAuthorizedShopService
 from server.sqlite_inventory_store import SqliteInventoryStore
 from server.sqlite_player_state_store import SqlitePlayerStateStore
-from server.sqlite_shop_store import ShopOffer, ShopPurchase, ShopOperationConflict
+from server.sqlite_shop_store import (
+    ShopOffer, ShopPurchase, ShopOperationConflict, ShopStoreError,
+)
 from server.sqlite_session_store import SqliteSessionStore
 
 
@@ -730,6 +732,49 @@ class SqliteAuthorizedShopServiceTests(unittest.TestCase):
             1,
         )
         self.assertFalse(self.db.in_transaction)
+
+
+    def test_purchase_total_overflow_fails_without_mutating_state(self):
+        overflow_service = SqliteAuthorizedShopService(
+            self.db,
+            {"overflow-pack": ShopOffer(
+                "overflow-pack", "overflow-item", 2**31 - 1
+            )},
+            max_purchase_quantity=5,
+            ttl_seconds=30,
+            clock=lambda: self.now[0],
+        )
+
+        with self.assertRaisesRegex(ShopStoreError, "total exceeds currency limit"):
+            overflow_service.purchase(
+                self.owner_token, 101, "overflow-total-buy",
+                0, 0, "overflow-pack", 2,
+            )
+
+        self.assertFalse(self.db.in_transaction)
+        self.assertEqual(self.players.get("101").currency, 100)
+        self.assertEqual(self.players.get("101").revision, 0)
+        self.assertEqual(self.inventory.get("101").items, ())
+        self.assertEqual(self.inventory.get("101").revision, 0)
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM shop_purchase_receipts WHERE request_id=?",
+                ("overflow-total-buy",),
+            ).fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM player_state_mutations WHERE request_id LIKE 'shop-%'"
+            ).fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM inventory_mutations WHERE request_id LIKE 'shop-%'"
+            ).fetchone()[0],
+            0,
+        )
 
 if __name__ == "__main__":
     unittest.main()
