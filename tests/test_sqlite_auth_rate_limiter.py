@@ -810,5 +810,51 @@ class SqliteAuthRateLimiterTests(unittest.TestCase):
         )
         self.assertTrue(self.db.in_transaction is False)
 
+    def test_lockout_expires_at_exact_deadline_and_starts_fresh_window(self):
+        for _ in range(self.limiter.max_attempts):
+            self.limiter.record_failure("deadline-principal")
+
+        digest = self.limiter._principal_digest("deadline-principal")
+        row = self.db.execute(
+            "SELECT window_started_at, attempt_count, blocked_until "
+            "FROM auth_attempt_limits WHERE principal_digest = ?",
+            (digest,),
+        ).fetchone()
+        self.assertEqual(row, (1_000.0, 3, 1_030.0))
+
+        self.now[0] = 1_029.999
+        with self.assertRaises(AuthenticationRateLimited):
+            self.limiter.check_allowed("deadline-principal")
+        self.assertEqual(
+            self.db.execute(
+                "SELECT blocked_until FROM auth_attempt_limits "
+                "WHERE principal_digest = ?",
+                (digest,),
+            ).fetchone(),
+            (1_030.0,),
+        )
+
+        # The exact deadline is expired: check_allowed must clear the old
+        # bucket atomically and allow a new failure window to begin.
+        self.now[0] = 1_030.0
+        self.limiter.check_allowed("deadline-principal")
+        self.assertIsNone(
+            self.db.execute(
+                "SELECT 1 FROM auth_attempt_limits WHERE principal_digest = ?",
+                (digest,),
+            ).fetchone()
+        )
+        self.assertEqual(self.limiter.record_failure("deadline-principal"), 1)
+        self.assertEqual(
+            self.db.execute(
+                "SELECT window_started_at, attempt_count, blocked_until "
+                "FROM auth_attempt_limits WHERE principal_digest = ?",
+                (digest,),
+            ).fetchone(),
+            (1_030.0, 1, None),
+        )
+        self.assertFalse(self.db.in_transaction)
+
+
 if __name__ == "__main__":
     unittest.main()
