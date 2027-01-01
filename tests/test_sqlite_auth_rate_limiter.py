@@ -741,5 +741,32 @@ class SqliteAuthRateLimiterTests(unittest.TestCase):
                         0,
                     )
 
+    def test_bounded_purge_uses_stable_digest_order_for_equal_expiry(self):
+        # Equal timestamps exercise the documented digest tie-breaker rather
+        # than depending on SQLite's incidental row order.
+        digests = {
+            principal: self.limiter._principal_digest(principal)
+            for principal in ("purge-a", "purge-b", "purge-c", "purge-d")
+        }
+        for digest in digests.values():
+            self.db.execute(
+                """INSERT INTO auth_attempt_limits
+                   (principal_digest, window_started_at, attempt_count, blocked_until)
+                   VALUES (?, ?, ?, NULL)""",
+                (digest, self.now[0] - 60, 1),
+            )
+        expected_remaining = set(sorted(digests.values())[2:])
+
+        removed = self.limiter.purge_expired(batch_size=2)
+
+        self.assertEqual(removed, 2)
+        remaining = {
+            row[0] for row in self.db.execute(
+                "SELECT principal_digest FROM auth_attempt_limits"
+            ).fetchall()
+        }
+        self.assertEqual(remaining, expected_remaining)
+        self.assertFalse(self.db.in_transaction)
+
 if __name__ == "__main__":
     unittest.main()
