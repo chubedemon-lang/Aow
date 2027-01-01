@@ -16,7 +16,7 @@ class CallerOwnedLockoutExpiryTests(unittest.TestCase):
             now = [1_000.0]
             limiter = SqliteAuthRateLimiter(
                 db,
-                b"caller-rollback-test-secret-32b",
+                b"caller-rollback-test-secret-32bytes",
                 max_attempts=3,
                 window_seconds=60,
                 lockout_seconds=30,
