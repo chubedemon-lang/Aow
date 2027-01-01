@@ -778,3 +778,43 @@ class SqliteAuthorizedShopServiceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_integrity_audit_rejects_active_transaction_without_rolling_back_caller(self):
+        purchase = self.service.purchase(
+            self.owner_token, 101, "audit-transaction-buy",
+            0, 0, "potion-pack", 1,
+        )
+        self.assertEqual(purchase.total, 12)
+
+        self.db.execute(
+            "CREATE TABLE caller_audit_probe (value TEXT NOT NULL)"
+        )
+        self.db.execute("BEGIN IMMEDIATE")
+        self.db.execute(
+            "INSERT INTO caller_audit_probe(value) VALUES (?)",
+            ("caller-write",),
+        )
+
+        with self.assertRaisesRegex(
+            ValueError, "connection must not have an active transaction"
+        ):
+            self.service._shop.verify_integrity()
+
+        self.assertTrue(self.db.in_transaction)
+        self.assertEqual(
+            self.db.execute(
+                "SELECT value FROM caller_audit_probe"
+            ).fetchall(),
+            [("caller-write",)],
+        )
+        self.db.commit()
+
+        self.assertFalse(self.db.in_transaction)
+        self.assertEqual(
+            self.db.execute(
+                "SELECT value FROM caller_audit_probe"
+            ).fetchall(),
+            [("caller-write",)],
+        )
+        self.assertEqual(self.service._shop.verify_integrity()["purchases"], 1)
