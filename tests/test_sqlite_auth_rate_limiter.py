@@ -723,5 +723,23 @@ class SqliteAuthRateLimiterTests(unittest.TestCase):
         )
 
 
+
+    def test_non_finite_or_negative_clock_fails_closed_without_mutation(self):
+        for value in (float("nan"), float("inf"), float("-inf"), -1.0):
+            with self.subTest(clock_value=value):
+                limiter = SqliteAuthRateLimiter(
+                    self.db, self.secret, clock=lambda value=value: value
+                )
+                for operation in (limiter.check_allowed, limiter.record_failure):
+                    with self.assertRaisesRegex(ValueError, "finite non-negative"):
+                        operation("invalid-clock")
+                    self.assertFalse(self.db.in_transaction)
+                    self.assertEqual(
+                        self.db.execute(
+                            "SELECT count(*) FROM auth_attempt_limits"
+                        ).fetchone()[0],
+                        0,
+                    )
+
 if __name__ == "__main__":
     unittest.main()
