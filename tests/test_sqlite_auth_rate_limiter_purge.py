@@ -83,6 +83,32 @@ class SqliteAuthRateLimiterPurgeTests(unittest.TestCase):
         ).fetchall()
         self.assertEqual(remaining, [(digests[1],), (digests[2],)])
 
+    def test_purge_keeps_active_window_and_removes_expired_window(self):
+        self.limiter.record_failure("expired")
+        self.now[0] = 1_001.0
+        self.limiter.record_failure("active")
+        self.now[0] = 1_060.0
+
+        self.assertEqual(self.limiter.purge_expired(), 1)
+        remaining = self.db.execute(
+            "SELECT principal_digest FROM auth_attempt_limits"
+        ).fetchall()
+        self.assertEqual(
+            remaining, [(self.limiter._principal_digest("active"),)]
+        )
+
+    def test_invalid_purge_batch_sizes_are_rejected(self):
+        self.db.execute("BEGIN IMMEDIATE")
+        try:
+            for batch_size in (0, -1, 1.5, True, "1"):
+                with self.subTest(batch_size=batch_size):
+                    with self.assertRaises(ValueError):
+                        self.limiter.purge_expired_in_transaction(
+                            batch_size=batch_size
+                        )
+        finally:
+            self.db.rollback()
+
 
 if __name__ == "__main__":
     unittest.main()
