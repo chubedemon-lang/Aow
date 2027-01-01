@@ -567,10 +567,12 @@ class SqliteAuthRateLimiterTests(unittest.TestCase):
     def test_purge_expired_removes_only_completed_windows_and_lockouts(self):
         limiter = SqliteAuthRateLimiter(
             self.db, self.secret, max_attempts=2, window_seconds=60,
-            lockout_seconds=30, clock=lambda: self.now[0],
+            lockout_seconds=60, clock=lambda: self.now[0],
         )
         limiter.record_failure("expired-window")
-        self.now[0] = 1_001.0
+        # Keep the second failure window one second newer so it is still
+        # active at the purge boundary below.
+        self.now[0] = 1_002.0
         limiter.record_failure("active-window")
         self.now[0] = 1_031.0
         limiter.record_failure("active-lockout")
@@ -588,7 +590,7 @@ class SqliteAuthRateLimiterTests(unittest.TestCase):
                 "expired-lockout", "active-lockout",
             )
         }
-        self.now[0] = 1_060.0
+        self.now[0] = 1_061.0
         self.assertEqual(limiter.purge_expired(), 2)
         remaining = {
             row[0] for row in self.db.execute(
@@ -767,6 +769,46 @@ class SqliteAuthRateLimiterTests(unittest.TestCase):
         }
         self.assertEqual(remaining, expected_remaining)
         self.assertFalse(self.db.in_transaction)
+
+
+    def test_bounded_purge_respects_caller_rollback_and_keeps_active_lockout(self):
+        limiter = SqliteAuthRateLimiter(
+            self.db, self.secret, max_attempts=2, window_seconds=60,
+            lockout_seconds=120, clock=lambda: self.now[0],
+        )
+        expired = ("purge-old-a", "purge-old-b", "purge-old-c")
+        for principal in expired:
+            limiter.record_failure(principal)
+        limiter.record_failure("still-blocked")
+        limiter.record_failure("still-blocked")
+
+        self.now[0] = 1_061.0
+        self.db.execute("BEGIN IMMEDIATE")
+        removed = limiter.purge_expired_in_transaction(batch_size=2)
+        self.assertEqual(removed, 2)
+        self.assertTrue(self.db.in_transaction)
+        self.db.rollback()
+
+        # Caller rollback restores the bounded delete; the active lockout is
+        # never selected as expired even though its failure window is old.
+        self.assertEqual(
+            self.db.execute("SELECT count(*) FROM auth_attempt_limits").fetchone()[0],
+            4,
+        )
+        self.db.execute("BEGIN IMMEDIATE")
+        removed = limiter.purge_expired_in_transaction(batch_size=2)
+        self.assertEqual(removed, 2)
+        self.db.commit()
+
+        remaining = self.db.execute(
+            "SELECT principal_digest, blocked_until FROM auth_attempt_limits"
+        ).fetchall()
+        self.assertEqual(len(remaining), 2)
+        self.assertEqual(
+            sum(row[1] is not None and row[1] > self.now[0] for row in remaining),
+            1,
+        )
+        self.assertTrue(self.db.in_transaction is False)
 
 if __name__ == "__main__":
     unittest.main()
