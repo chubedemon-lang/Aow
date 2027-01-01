@@ -1,4 +1,4 @@
-""""Regression tests for bounded authentication-bucket cleanup."""
+"""Regression tests for bounded authentication-bucket cleanup."""
 
 import os
 import sqlite3
