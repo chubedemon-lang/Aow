@@ -1,6 +1,7 @@
-"""Regression coverage for shop savepoint behavior inside caller transactions.
+"""Regression coverage for the authorized shop transaction ownership contract.
 
-Synthetic SQLite domain test only; no AOW packet or economy assumptions.
+The authorization boundary owns BEGIN IMMEDIATE and deliberately rejects a
+caller-owned transaction. Rejection must leave the caller's transaction intact.
 """
 import sqlite3
 import unittest
@@ -8,11 +9,11 @@ import unittest
 from server.sqlite_authorized_shop_service import SqliteAuthorizedShopService
 from server.sqlite_inventory_store import SqliteInventoryStore
 from server.sqlite_player_state_store import SqlitePlayerStateStore
-from server.sqlite_shop_store import ShopOffer, ShopStoreError
+from server.sqlite_shop_store import ShopOffer
 
 
-class ShopOverflowCallerTransactionTests(unittest.TestCase):
-    def test_overflow_rolls_back_only_shop_savepoint(self):
+class ShopCallerTransactionTests(unittest.TestCase):
+    def test_authorized_purchase_rejects_caller_transaction_without_rollback(self):
         db = sqlite3.connect(":memory:", isolation_level=None)
         self.addCleanup(db.close)
         db.execute(
@@ -36,13 +37,9 @@ class ShopOverflowCallerTransactionTests(unittest.TestCase):
         db.execute("BEGIN IMMEDIATE")
         db.execute("INSERT INTO caller_work(value) VALUES ('keep-me')")
 
-        with self.assertRaisesRegex(ShopStoreError, "total exceeds currency limit"):
-            service.purchase(
-                token, 101, "outer-overflow", 0, 0, "overflow-pack", 2
-            )
+        with self.assertRaisesRegex(ValueError, "connection must not have an active transaction"):
+            service.purchase(token, 101, "outer-overflow", 0, 0, "overflow-pack", 2)
 
-        # The shop operation must roll back its savepoint, not the transaction
-        # owned by the caller. Earlier caller work remains visible and pending.
         self.assertTrue(db.in_transaction)
         self.assertEqual(
             db.execute("SELECT value FROM caller_work").fetchall(),
