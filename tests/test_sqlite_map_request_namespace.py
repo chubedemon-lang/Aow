@@ -87,5 +87,30 @@ class MapRequestNamespaceTests(unittest.TestCase):
         self.assertFalse(self.db.in_transaction)
 
 
+    def test_request_id_cannot_cross_ordinary_and_validated_move(self):
+        self.store.enter("hero-a", "enter-before-move", 0, 7, 10, 20)
+        first = self.store.move(
+            "hero-a", "shared-move-kind", 1, 7, 11, 20
+        )
+
+        with self.assertRaises(MapPositionOperationConflict):
+            self.store.move_validated(
+                "hero-a", "shared-move-kind", 1, 7, 11, 20,
+                max_speed=10, elapsed_seconds=1,
+            )
+
+        self.assertFalse(first.replayed)
+        self.assertEqual(self.store.get("hero-a"), first.snapshot)
+        self.assertEqual(self.store.get("hero-a").position.x, 11)
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM map_position_mutations "
+                "WHERE request_id='shared-move-kind'"
+            ).fetchone()[0],
+            1,
+        )
+        self.assertFalse(self.db.in_transaction)
+
+
 if __name__ == "__main__":
     unittest.main()
