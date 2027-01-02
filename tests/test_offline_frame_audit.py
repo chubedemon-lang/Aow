@@ -314,5 +314,27 @@ class OfflineFrameAuditTests(unittest.TestCase):
                 valid_summary(**{field: value})
 
 
+    def test_fixture_byte_limit_accepts_exact_boundary_and_rejects_one_over(self):
+        spec = FrameSpec(1, "big", max_payload=8)
+        wire = b"\\x01x"
+
+        exact = audit_packet_fixture_frames(
+            fixture(wire),
+            expected_source_sha256=SOURCE_SHA256,
+            spec=spec,
+            max_fixture_bytes=len(wire),
+        )
+        self.assertEqual(exact.wire_bytes, len(wire))
+        self.assertEqual(exact.payload_sizes, (1,))
+
+        with self.assertRaisesRegex(ValueError, "invalid fixture size"):
+            audit_packet_fixture_frames(
+                fixture(wire),
+                expected_source_sha256=SOURCE_SHA256,
+                spec=spec,
+                max_fixture_bytes=len(wire) - 1,
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
