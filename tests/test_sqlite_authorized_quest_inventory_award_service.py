@@ -714,5 +714,27 @@ class SqliteAuthorizedQuestInventoryAwardServiceTests(unittest.TestCase):
         self.assertFalse(self.db.in_transaction)
 
 
+    def test_integrity_audit_rejects_unpaired_reserved_inventory_mutation(self):
+        mutation_id = self.service._awards._mutation_id(
+            "orphaned-audit-award"
+        )
+        self.service._inventory._apply_quest_award(
+            "101", mutation_id, 0, [("gem", 1)]
+        )
+
+        with self.assertRaisesRegex(
+            QuestInventoryAwardError,
+            "unpaired reserved quest inventory mutation",
+        ):
+            self.service._awards.verify_integrity()
+
+        self.assertFalse(self.db.in_transaction)
+        self.assertEqual(
+            self.inventory.get(self.owner_token, 101).items,
+            (("gem", 1),),
+        )
+
+
+
 if __name__ == "__main__":
     unittest.main()
