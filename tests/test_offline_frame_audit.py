@@ -316,7 +316,7 @@ class OfflineFrameAuditTests(unittest.TestCase):
 
     def test_fixture_byte_limit_accepts_exact_boundary_and_rejects_one_over(self):
         spec = FrameSpec(1, "big", max_payload=8)
-        wire = b"\\x01x"
+        wire = b"\x01x"
 
         exact = audit_packet_fixture_frames(
             fixture(wire),
