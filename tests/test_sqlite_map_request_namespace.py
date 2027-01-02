@@ -65,5 +65,27 @@ class MapRequestNamespaceTests(unittest.TestCase):
         self.assertFalse(self.db.in_transaction)
 
 
+    def test_request_id_cannot_be_reused_from_leave_to_enter(self):
+        self.store.enter("hero-a", "enter-first", 0, 7, 10, 20)
+        left = self.store.leave("hero-a", "shared-reverse", 1, 7)
+
+        with self.assertRaises(MapPositionOperationConflict):
+            self.store.enter(
+                "hero-a", "shared-reverse", 2, 7, 30, 40
+            )
+
+        self.assertFalse(left.replayed)
+        self.assertEqual(self.store.get("hero-a"), left.snapshot)
+        self.assertIsNone(self.store.get("hero-a").map_id)
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM map_position_mutations "
+                "WHERE request_id='shared-reverse'"
+            ).fetchone()[0],
+            1,
+        )
+        self.assertFalse(self.db.in_transaction)
+
+
 if __name__ == "__main__":
     unittest.main()
