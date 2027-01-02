@@ -689,5 +689,30 @@ class SqliteAuthorizedQuestInventoryAwardServiceTests(unittest.TestCase):
         self.assertFalse(self.db.in_transaction)
         self.assertTrue(all(not connection.in_transaction for connection in connections))
 
+    def test_integrity_audit_links_award_to_inventory_mutation_read_only(self):
+        self.service.grant_once(
+            self.owner_token, 101, "audit-linked-award", 0, 91, "gem", 2
+        )
+
+        report = self.service._awards.verify_integrity()
+
+        self.assertEqual(
+            report,
+            {"awards": 1, "linked_inventory_mutations": 1},
+        )
+        self.assertFalse(self.db.in_transaction)
+        self.assertEqual(self.inventory.get(self.owner_token, 101).items, (("gem", 2),))
+
+    def test_integrity_audit_rejects_caller_owned_transaction_without_ending_it(self):
+        self.db.execute("BEGIN IMMEDIATE")
+        try:
+            with self.assertRaisesRegex(ValueError, "active transaction"):
+                self.service._awards.verify_integrity()
+            self.assertTrue(self.db.in_transaction)
+        finally:
+            self.db.rollback()
+        self.assertFalse(self.db.in_transaction)
+
+
 if __name__ == "__main__":
     unittest.main()
