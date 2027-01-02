@@ -43,5 +43,27 @@ class MapRequestNamespaceTests(unittest.TestCase):
         self.assertFalse(self.db.in_transaction)
 
 
+    def test_request_id_cannot_be_reused_for_another_operation(self):
+        first = self.store.enter(
+            "hero-a", "shared-operation", 0, 7, 10, 20
+        )
+
+        with self.assertRaises(MapPositionOperationConflict):
+            self.store.leave(
+                "hero-a", "shared-operation", 1, 7
+            )
+
+        self.assertFalse(first.replayed)
+        self.assertEqual(self.store.get("hero-a"), first.snapshot)
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM map_position_mutations "
+                "WHERE request_id='shared-operation'"
+            ).fetchone()[0],
+            1,
+        )
+        self.assertFalse(self.db.in_transaction)
+
+
 if __name__ == "__main__":
     unittest.main()
