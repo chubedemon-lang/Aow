@@ -300,5 +300,19 @@ class OfflineFrameAuditTests(unittest.TestCase):
             result.payload_sizes[0] = 9
 
 
+    def test_public_summary_rejects_boolean_counts_and_payload_sizes(self):
+        # bool is an int subclass in Python, but must not be accepted as a
+        # byte count or frame count in a public audit summary.
+        for field, value in (
+            ("frame_count", True),
+            ("wire_bytes", False),
+            ("header_bytes", True),
+            ("payload_bytes", False),
+            ("payload_sizes", (True,)),
+        ):
+            with self.subTest(field=field, value=value), self.assertRaises(ValueError):
+                valid_summary(**{field: value})
+
+
 if __name__ == "__main__":
     unittest.main()
