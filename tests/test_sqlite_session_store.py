@@ -1817,5 +1817,53 @@ class SqliteSessionStoreTests(unittest.TestCase):
             self.store.resolve(original)
         self.assertFalse(self.db.in_transaction)
 
+
+    def test_revoke_all_in_transaction_is_statement_atomic_on_delete_failure(self):
+        first = self.store.issue(8801)
+        second = self.store.issue(8801)
+        other = self.store.issue(8802)
+
+        self.db.execute(
+            "CREATE TRIGGER reject_account_session_delete "
+            "BEFORE DELETE ON durable_sessions "
+            "WHEN OLD.account_id = 8801 "
+            "BEGIN SELECT RAISE(ABORT, 'injected account revoke failure'); END"
+        )
+        self.db.execute("BEGIN IMMEDIATE")
+        with self.assertRaisesRegex(
+            sqlite3.IntegrityError, "injected account revoke failure"
+        ):
+            self.store.revoke_all_for_account_in_transaction(8801)
+
+        # A failed DELETE must not partially revoke the account's sessions or
+        # take ownership of the caller's transaction.
+        self.assertTrue(self.db.in_transaction)
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM durable_sessions WHERE account_id=8801"
+            ).fetchone()[0],
+            2,
+        )
+        self.assertEqual(self.store.resolve_in_transaction(other), 8802)
+
+        self.db.execute("DROP TRIGGER reject_account_session_delete")
+        self.assertEqual(
+            self.store.revoke_all_for_account_in_transaction(8801), 2
+        )
+        self.assertEqual(
+            self.db.execute(
+                "SELECT count(*) FROM durable_sessions WHERE account_id=8801"
+            ).fetchone()[0],
+            0,
+        )
+
+        # The caller still owns the final outcome and can roll back the
+        # successful revocation together with its surrounding work.
+        self.db.rollback()
+        self.assertFalse(self.db.in_transaction)
+        self.assertEqual(self.store.resolve(first), 8801)
+        self.assertEqual(self.store.resolve(second), 8801)
+        self.assertEqual(self.store.resolve(other), 8802)
+
 if __name__ == "__main__":
     unittest.main()
