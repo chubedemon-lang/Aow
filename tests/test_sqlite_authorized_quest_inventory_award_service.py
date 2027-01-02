@@ -735,6 +735,20 @@ class SqliteAuthorizedQuestInventoryAwardServiceTests(unittest.TestCase):
         )
 
 
+    def test_integrity_audit_accepts_empty_award_history(self):
+        report = self.service._awards.verify_integrity()
+
+        self.assertEqual(
+            report,
+            {"awards": 0, "linked_inventory_mutations": 0},
+        )
+        self.assertFalse(self.db.in_transaction)
+        self.assertEqual(
+            self.db.execute("SELECT count(*) FROM inventory_mutations").fetchone()[0],
+            0,
+        )
+
+
 
 if __name__ == "__main__":
     unittest.main()
