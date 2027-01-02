@@ -1865,5 +1865,41 @@ class SqliteSessionStoreTests(unittest.TestCase):
         self.assertEqual(self.store.resolve(second), 8801)
         self.assertEqual(self.store.resolve(other), 8802)
 
+
+    def test_bounded_purge_rolls_back_earlier_delete_when_later_row_fails(self):
+        first = self.store.issue(101, ttl_seconds=1)
+        second = self.store.issue(102, ttl_seconds=1)
+        active = self.store.issue(103, ttl_seconds=30)
+        ordered_digests = sorted(
+            hashlib.sha256(token.encode("ascii")).digest()
+            for token in (first, second)
+        )
+        failing_digest = ordered_digests[1]
+        self.now += 1
+
+        self.db.execute(
+            "CREATE TRIGGER reject_second_expired_delete "
+            "BEFORE DELETE ON durable_sessions "
+            f"WHEN OLD.token_hash = X'{failing_digest.hex()}' "
+            "BEGIN SELECT RAISE(ABORT, 'injected second-row failure'); END"
+        )
+
+        with self.assertRaisesRegex(
+            sqlite3.IntegrityError, "injected second-row failure"
+        ):
+            self.store.purge_expired(batch_size=2)
+
+        # The first DELETE in the batch must be rolled back too.
+        self.assertFalse(self.db.in_transaction)
+        self.assertEqual(
+            self.db.execute("SELECT count(*) FROM durable_sessions").fetchone()[0],
+            3,
+        )
+        self.assertEqual(self.store.resolve(active), 103)
+        for token in (first, second):
+            with self.subTest(token_digest=hashlib.sha256(token.encode()).hexdigest()[:8]):
+                with self.assertRaises(SessionError):
+                    self.store.resolve(token)
+
 if __name__ == "__main__":
     unittest.main()
